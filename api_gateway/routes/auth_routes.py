@@ -3,12 +3,16 @@
 import logging
 import os
 import secrets
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+from functools import lru_cache
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from agent_service.database import get_db
+from api_gateway import security, tries
 from api_gateway.security import (
     get_current_user,
     TokenData,
@@ -47,17 +51,20 @@ async def api_signup_rules():
 
 
 @router.post("/auth/register", response_model=TokenResponse, status_code=201)
-async def api_register(data: UserRegister, db: AsyncSession = Depends(get_db)):
+async def api_register(data: UserRegister, request: Request, db: AsyncSession = Depends(get_db)):
     """Register a new user account. A server can ask for a sign-up code (LLMFED_SIGNUP_CODE)."""
     code = _signup_code()
     given = (data.signup_code or "").strip()
-    if code and not secrets.compare_digest(given.encode(), code.encode()):
-        raise HTTPException(status_code=403, detail="This server needs a sign-up code. Ask its host for it.")
+    if code:
+        counted = tries.signup_codes.start(tries.address(request), "everyone") if given else ()
+        if not secrets.compare_digest(given.encode(), code.encode()):
+            raise HTTPException(status_code=403, detail="This server needs a sign-up code. Ask its host for it.")
+        tries.signup_codes.was_right(counted)
     try:
         user = UserDB(
             email=data.email,
             username=data.username,
-            password_hash=get_password_hash(data.password),
+            password_hash=await tries.off_the_loop(get_password_hash, data.password),
             display_name=data.display_name or data.username,
         )
         db.add(user)
@@ -74,13 +81,27 @@ async def api_register(data: UserRegister, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Username or email already exists")
 
 
+@lru_cache(maxsize=1)
+def _nobodys_hash() -> str:
+    """What a password is checked against when there's no such user, so the answer takes as long."""
+    return security.get_password_hash(secrets.token_urlsafe(24))
+
+
+def _password_is_right(password: str, password_hash: Optional[str]) -> bool:
+    right = verify_password(password, password_hash or _nobodys_hash())
+    return right and password_hash is not None
+
+
 @router.post("/auth/login", response_model=TokenResponse)
-async def api_login(data: UserLogin, db: AsyncSession = Depends(get_db)):
-    """Login and receive JWT token."""
+async def api_login(data: UserLogin, request: Request, db: AsyncSession = Depends(get_db)):
+    """Login and receive JWT token. Too many wrong passwords in a row have to wait."""
+    name, address = data.username.casefold(), tries.address(request)
+    counted = tries.passwords.start(f"{name}\n{address}", name, address)
     try:
         result = await db.execute(select(UserDB).where(UserDB.username == data.username))
         user = result.scalar_one_or_none()
-        if user is None or not verify_password(data.password, user.password_hash):
+        right = await tries.passwords.check(counted, _password_is_right, data.password, user.password_hash if user else None)
+        if not right:
             raise ValueError("Invalid username or password")
         if not user.is_active:
             raise ValueError("Account is disabled")

@@ -71,10 +71,13 @@ class TestRoleHierarchy:
 
 @pytest.mark.skipif(not SECURITY_AVAILABLE, reason="security deps unavailable")
 class TestProductionValidation:
-    def test_default_key_in_prod_raises(self):
+    @pytest.mark.parametrize("key", [
+        "dev-secret-key-change-in-production", "change-this-to-a-random-secret-key-in-production", "", "  ",
+    ])
+    def test_default_key_in_prod_raises(self, key):
         with patch.dict(os.environ, {"ENV": "production"}), \
                 patch("api_gateway.security._IS_PRODUCTION", True), \
-                patch("api_gateway.security.SECRET_KEY", "dev-secret-key-change-in-production"):
+                patch("api_gateway.security.SECRET_KEY", key):
             with pytest.raises(RuntimeError, match="FATAL"):
                 validate_production_config()
 

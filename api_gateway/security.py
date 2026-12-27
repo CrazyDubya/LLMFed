@@ -35,6 +35,8 @@ REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 ROLE_HIERARCHY = {"admin": 4, "owner": 3, "player": 2, "viewer": 1}
 
 # Production safety
+# Values that ship with the code, so they sign nothing safely.
+_EXAMPLE_SECRETS = {"", "dev-secret-key-change-in-production", "change-this-to-a-random-secret-key-in-production"}
 _IS_PRODUCTION = os.getenv("ENV", "").lower() in ("production", "prod")
 
 # Password hashing: bcrypt directly (cost factor 12, the same default passlib used).
@@ -77,13 +79,13 @@ class TokenPair(BaseModel):
 # ---------------------------------------------------------------------------
 
 def validate_production_config() -> None:
-    """Reject the default JWT secret in production.
+    """Reject an empty JWT secret, or one that came with the code, in production.
 
     Should be called at application startup.
     """
-    if _IS_PRODUCTION and SECRET_KEY == "dev-secret-key-change-in-production":
+    if _IS_PRODUCTION and SECRET_KEY.strip() in _EXAMPLE_SECRETS:
         raise RuntimeError(
-            "FATAL: JWT_SECRET_KEY is set to the default dev value in production. "
+            "FATAL: JWT_SECRET_KEY is empty or an example value in production. "
             "Set a strong secret via the JWT_SECRET_KEY environment variable."
         )
     if _IS_PRODUCTION:
