@@ -29,3 +29,13 @@ it('gives a whole screen a way back', () => {
   render(<Boundary name="this screen" screen><Shaky /></Boundary>);
   expect(screen.getByRole('link', { name: 'Back to your game' }).getAttribute('href')).toBe('/play');
 });
+
+it("doesn't start a panel that has to wait", () => {
+  const started = vi.fn(() => <p>All fine</p>);
+  const Panel = () => started();
+  const { rerender } = render(<Boundary name="the news" wait><Panel /></Boundary>);
+  expect(screen.getByText('Loading the news')).toBeDefined();
+  expect(started).not.toHaveBeenCalled();
+  rerender(<Boundary name="the news" wait={false}><Panel /></Boundary>);
+  expect(screen.getByText('All fine')).toBeDefined();
+});

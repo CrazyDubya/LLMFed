@@ -47,9 +47,9 @@ def sides(db: Session, storyline: StorylineDB) -> List[GameWrestlerDB]:
 
 def _shared_matches(db: Session, a: str, b: str, since: Optional[str]) -> List[Tuple[MatchDB, Optional[ShowDB]]]:
     """Completed matches with both wrestlers in them, with their show, oldest first."""
-    a_matches = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == a)}
+    a_matches = db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == a)
     both = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == b, MatchParticipantDB.match_id.in_(a_matches))} if a_matches else set()
+        MatchParticipantDB.wrestler_id == b, MatchParticipantDB.match_id.in_(a_matches))}
     if not both:
         return []
     rows = db.query(MatchDB, ShowDB).outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).outerjoin(

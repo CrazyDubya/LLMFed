@@ -533,6 +533,33 @@ export interface ForSale {
   for_sale: boolean;
 }
 
+export interface FreeAgentResponse {
+  id: string;
+  world_id: string;
+  name: string;
+  real_name: string | null;
+  is_npc: boolean;
+  gimmick: string | null;
+  alignment: string;
+  popularity: number;
+  condition: number;
+  morale: number;
+  age: number;
+  experience_years: number;
+  weight_class: string;
+  gender?: string | null;
+  finisher_name: string | null;
+  finisher_type: string | null;
+  catchphrase: string | null;
+  is_active: boolean;
+  is_injured: boolean;
+  injury_return_date?: string | null;
+  injury?: Record<string, unknown> | null;
+  portrait?: Record<string, unknown> | null;
+  created_at: string;
+  asking_price: number;
+}
+
 export interface Further {
   years?: number | null;
   stop_on?: string[] | null;
@@ -1019,6 +1046,16 @@ export interface PactOffer {
 export interface Pair {
   a: string;
   b: string;
+}
+
+export interface PasswordChange {
+  current_password: string;
+  new_password: string;
+}
+
+export interface PasswordReset {
+  code: string;
+  new_password: string;
 }
 
 export interface PersonaChoice {

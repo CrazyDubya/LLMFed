@@ -14,7 +14,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
 )
-from game_service import llm_policy
+from game_service import llm_policy, lookups
 from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
@@ -202,7 +202,7 @@ def api_advance_storyline(
     """Edit a storyline, advance its status, boost its heat, or resolve it."""
     from game_service.storyline_service import update_storyline as sl_update
 
-    storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
+    storyline = lookups.by_id(db, StorylineDB, storyline_id)
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
     require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)

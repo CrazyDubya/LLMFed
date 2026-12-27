@@ -34,6 +34,8 @@ from typing import Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PlayerDB, StableDB, StableMemberDB,
     WorldStateDB,
@@ -140,7 +142,7 @@ def _pair(a: str, b: str) -> str:
 
 
 def _splits(db: Session, world_id: str) -> Optional[WorldStateDB]:
-    return db.query(WorldStateDB).filter_by(world_id=world_id, key=SPLIT_KEY).first()
+    return lookups.one(db, WorldStateDB, world_id=world_id, key=SPLIT_KEY)
 
 
 def split_until(db: Session, world_id: str, today: str) -> Dict[str, str]:
@@ -191,7 +193,7 @@ def _settle_group(db: Session, match: MatchDB, stakes: dict, winners: List[Match
             winning.prestige = _clamp((winning.prestige or 0) + STABLE_WINNER_PRESTIGE)
     for wid in won:
         w = db.get(GameWrestlerDB, wid)
-        w.popularity = _clamp((w.popularity or 50) + GROUP_WINNER_POP)
+        w.popularity = _clamp(unless_none(w.popularity, 50) + GROUP_WINNER_POP)
     for wid in members:
         w = db.get(GameWrestlerDB, wid)
         w.morale = _clamp((w.morale if w.morale is not None else 75) + GROUP_LOSER_MORALE)
@@ -230,7 +232,7 @@ def settle(db: Session, match: MatchDB, winners: List[MatchParticipantDB], loser
     if winner is None or loser is None:
         return None
     kind = stakes["kind"]
-    winner.popularity = _clamp((winner.popularity or 50) + WINNER_POP.get(kind, 0))
+    winner.popularity = _clamp(unless_none(winner.popularity, 50) + WINNER_POP.get(kind, 0))
     vacated: List[str] = []
     if kind == LEAVES_TOWN:
         back = _after(game_date, LEAVE_DAYS)
@@ -248,7 +250,7 @@ def settle(db: Session, match: MatchDB, winners: List[MatchParticipantDB], loser
         loser.career_phase = "retired"
         line = f"{winner.name} ended {loser.name}'s career. {loser.name} has wrestled their last match."
     else:
-        loser.popularity = _clamp((loser.popularity or 50) + HAIR_LOSER_POP)
+        loser.popularity = _clamp(unless_none(loser.popularity, 50) + HAIR_LOSER_POP)
         loser.morale = _clamp((loser.morale if loser.morale is not None else 75) + HAIR_LOSER_MORALE)
         line = f"{winner.name} beat {loser.name}, and {loser.name} was shaved bald in the ring."
     if vacated:
@@ -262,5 +264,5 @@ def settle(db: Session, match: MatchDB, winners: List[MatchParticipantDB], loser
 
 def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
     """A wrestler back from leaving town comes back to a pop."""
-    wrestler.popularity = _clamp((wrestler.popularity or 50) + RETURN_POP)
+    wrestler.popularity = _clamp(unless_none(wrestler.popularity, 50) + RETURN_POP)
     return f"{wrestler.name} is back in town, and the crowd is ready for them."
