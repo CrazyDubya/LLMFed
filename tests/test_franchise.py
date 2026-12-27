@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from game_service import bot_seat_service, league_clock, needs_you_service, rng, snapshot_service
 from game_service.franchise import autopilot, desk_view, guidance, ledger, moves, orders
-from game_service.franchise.deciding import FACTORS, Option, decide
+from game_service.franchise.deciding import FACTORS, Option, decide, pick, scaled
 from game_service.world_service import create_world, stage_player
 from game_service.world_ticker import WorldTicker
 from models.franchise_models import FranchiseDecisionDB, FranchiseGuidanceDB, FranchiseOrderDB
@@ -83,7 +83,7 @@ def test_deciding_quickly_picks_the_same():
                           blocked="no" if rng.random() < 0.2 else None) for i in range(5)]
         weights, lean = {f: rng.uniform(0, 10) for f in EVEN}, {"money": 1.4} if turn % 2 else None
         slow = decide("signing", options, weights, 4.0, random.Random(turn), lean)
-        assert decide("signing", options, weights, 4.0, random.Random(turn), lean, tell=False).chosen is slow.chosen
+        assert pick(options, scaled(weights), 4.0, random.Random(turn), lean or {}) is slow.chosen
 
 
 def test_guidance_changes_the_pick_in_the_way_it_says():

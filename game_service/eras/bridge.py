@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import divisions, fan_service, rng
+from game_service import divisions, fan_service, lookups, rng
 from game_service.eras import engine, laws, legends, lives, season
 from game_service.eras.state import Era, House, Owner, Person, State, Title, from_dict, say_year
 from game_service.franchise import guidance as guidance_service
@@ -104,14 +104,14 @@ def _base(db: Session, world: WorldDB) -> Optional[State]:
 
 
 def _origin(db: Session, world: WorldDB) -> Dict[str, Dict[str, int]]:
-    row = db.query(WorldStateDB).filter(WorldStateDB.world_id == world.id, WorldStateDB.key == ORIGIN).first()
+    row = lookups.one(db, WorldStateDB, world_id=world.id, key=ORIGIN)
     value = (row.value if row is not None else None) or {}
     return {k: value.get(k) or {} for k in ("houses", "people", "titles")}
 
 
 def _house(db: Session, state: State, dice: random.Random, fed: GameFederationDB, player: Optional[PlayerDB], h: Optional[House]) -> House:
-    business = db.query(FederationBusinessDB).filter(FederationBusinessDB.federation_id == fed.id).first()
-    school = db.query(SchoolDB).filter(SchoolDB.federation_id == fed.id).first()
+    business = lookups.one(db, FederationBusinessDB, federation_id=fed.id)
+    school = lookups.one(db, SchoolDB, federation_id=fed.id)
     prestige = _between(fed.prestige, 40)
     cash = max(-5_000.0, min(RICHEST, float(fed.budget or 0) / 1000))
     fans = 15 + prestige * 2.1 * (0.6 + _between(fed.momentum, 50) / 125)
