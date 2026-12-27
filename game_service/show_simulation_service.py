@@ -13,7 +13,7 @@ from typing import Callable, List
 
 from sqlalchemy.orm import Session
 
-from game_service import house_shows
+from game_service import card_spot, house_shows, lookups
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
@@ -575,10 +575,8 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
     from game_service import commentary_service
 
     for seg in match_segments:
-        match = db.query(MatchDB).filter(
-            MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-        ).first()
-        if not match or not match.is_completed or match.commentary:
+        match = lookups.by_id(db, MatchDB, seg.match_id)
+        if not match or match.world_id != world.id or not match.is_completed or match.commentary:
             continue
         if not commentary_service.wants_eager_commentary(show, match):
             continue
@@ -605,9 +603,9 @@ def _simulate_match_segment(
     it, for better or worse; ``send_doctor`` keeps everyone in it from being injured.
     """
     events: List[str] = []
-    match = db.query(MatchDB).filter(
-        MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-    ).first()
+    match = lookups.by_id(db, MatchDB, seg.match_id)
+    if match is not None and match.world_id != world.id:
+        match = None
     if not match or match.is_completed:
         if match and before_match is not None:
             before_match()
@@ -658,6 +656,7 @@ def _simulate_match_segment(
     else:
         card_position = "midcard"
     match.card_position = card_position
+    card_spot.place(match, seg)
     match.game_date = show.game_date
 
     # Pass show momentum to match engine
@@ -670,6 +669,7 @@ def _simulate_match_segment(
     # a successful attempt gives their client a momentum boost, a caught
     # attempt is just narrative color.
     ringside_managers = RingsideManagers(db)
+    ringside_managers.expect(w.id for w in competitors)
     try:
         interference_boosts = {}
         for wrestler in ([] if filmed else competitors):
@@ -785,9 +785,7 @@ def _simulate_match_segment(
         if llm_policy.allowed("character_agency"):
             try:
                 from game_service.character_agent import character_react
-                winner = db.query(GameWrestlerDB).filter(
-                    GameWrestlerDB.id == result.winner_id
-                ).first()
+                winner = lookups.by_id(db, GameWrestlerDB, result.winner_id)
                 if winner:
                     event_type = "title_win" if match.is_title_match else "win"
                     reaction = character_react(
@@ -810,6 +808,9 @@ def _simulate_match_segment(
                 MatchParticipantDB.match_id == match.id,
                 MatchParticipantDB.is_winner.is_(False),
             ).all()]
+            if losers and not stable_svc.any_in_a_stable(db, [result.winner_id, *losers]):
+                db.flush()
+                losers = []
             for loser_id in losers:
                 stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
@@ -908,7 +909,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
 
     # Try to get wrestler from linked promo
     if seg.promo_id:
-        promo = db.query(PromoDB).filter(PromoDB.id == seg.promo_id).first()
+        promo = lookups.by_id(db, PromoDB, seg.promo_id)
         if promo:
             # If the promo already has a quality rating, use it
             if promo.quality_rating is not None:
@@ -916,9 +917,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
             wrestler_id = promo.wrestler_id
 
     if wrestler_id:
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
         # Use a placeholder content string for template promos
         content = seg.description or "Generic promo segment"
         return _evaluate_promo_quality(stats, content, is_player=False)

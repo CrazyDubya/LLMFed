@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from game_service import divisions, promoter_deal_service as deals, rng
 from game_service.inter_federation_service import advance_game_date
 from game_service.salary_calculator import calculate_salary
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, PromoterDealDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
 )
@@ -112,20 +113,20 @@ def _want(style: str, regard: int, player: GameFederationDB) -> float:
 def _market_salary(wrestler: GameWrestlerDB, stats: Optional[WrestlerStatsDB]) -> int:
     return calculate_salary(
         popularity=50 if wrestler.popularity is None else wrestler.popularity,
-        charisma=(stats.charisma if stats else None) or 50, avg_ring_skill=_ring(stats), noise=False)
+        charisma=unless_none(stats.charisma if stats else None, 50), avg_ring_skill=_ring(stats), noise=False)
 
 
 def _ring(stats: Optional[WrestlerStatsDB]) -> float:
     if stats is None:
         return 50.0
-    return ((stats.power or 50) + (stats.speed or 50) + (stats.technical or 50) + (stats.psychology or 50)) / 4
+    return (unless_none(stats.power, 50) + unless_none(stats.speed, 50) + unless_none(stats.technical, 50) + unless_none(stats.psychology, 50)) / 4
 
 
 def _taste(style: str, wrestler: GameWrestlerDB, stats: Optional[WrestlerStatsDB]) -> float:
     if style == "old_school":
         trait = _ring(stats)
     elif style == "showman":
-        trait = (stats.charisma if stats else None) or 50
+        trait = unless_none(stats.charisma if stats else None, 50)
     elif style == "upstart":
         trait = 100 - 4 * max(0, (wrestler.age or 30) - 18)  # 100 at 18, 50 at 30, 0 past 43
     else:  # sharks price what sells
@@ -204,7 +205,7 @@ def weigh(db: Session, world: WorldDB, deal: PromoterDealDB, ai: GameFederationD
     stars = {w.id for w in roster[:STARS_KEPT]}
 
     if deal.kind == "supershow":
-        even = 100 * (ai.prestige or 50) / max(1, (ai.prestige or 50) + (player.prestige or 50))
+        even = 100 * unless_none(ai.prestige, 50) / max(1, unless_none(ai.prestige, 50) + unless_none(player.prestige, 50))
         share = int(round(max(GUEST_SHARE_FLOOR, min(GUEST_SHARE_CAP, even * (1 + want)))))
         if terms["guest_share"] >= share:
             return "yes", "yes", None

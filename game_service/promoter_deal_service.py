@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy.orm import Session
 
-from game_service import clause_service, league_rules
+from game_service import clause_service, league_rules, lookups
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
@@ -174,12 +174,12 @@ def _booked_ahead(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Se
     )}
 
 
-def _home_contracts(db: Session, world_id: str, federation_id: str,
+def _home_contracts(db: Session, world_id: str, federation_ids: Sequence[str],
                     wrestler_ids: Optional[Sequence[str]] = None) -> List[tuple]:
     query = db.query(ContractDB, GameWrestlerDB).join(
         GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
     ).filter(
-        ContractDB.world_id == world_id, ContractDB.federation_id == federation_id,
+        ContractDB.world_id == world_id, ContractDB.federation_id.in_(federation_ids),
         ContractDB.status == "active", ContractDB.loan_deal_id.is_(None),
         GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.is_(True),
     )
@@ -210,12 +210,21 @@ def _blockers(db: Session, world_id: str, wrestler_ids: Sequence[str],
 
 def dealable(db: Session, world: WorldDB, federation_id: str) -> List[dict]:
     """A promotion's wrestlers who could go into a deal today."""
-    rows = _home_contracts(db, world.id, federation_id)
+    return dealable_in(db, world, [federation_id])[federation_id]
+
+
+def dealable_in(db: Session, world: WorldDB, federation_ids: Iterable[str]) -> Dict[str, List[dict]]:
+    """federation id -> ``dealable``, for several promotions in the same handful of queries as one."""
+    out: Dict[str, List[dict]] = {federation_id: [] for federation_id in federation_ids}
+    rows = _home_contracts(db, world.id, list(out))
     blocked = _blockers(db, world.id, [w.id for _, w in rows])
-    return [{
-        "wrestler_id": wrestler.id, "name": wrestler.name, "contract_end_date": contract.end_date,
-        "max_loan_weeks": _max_loan_weeks(contract, world.current_game_date),
-    } for contract, wrestler in rows if wrestler.id not in blocked]
+    for contract, wrestler in rows:
+        if wrestler.id not in blocked:
+            out[contract.federation_id].append({
+                "wrestler_id": wrestler.id, "name": wrestler.name, "contract_end_date": contract.end_date,
+                "max_loan_weeks": _max_loan_weeks(contract, world.current_game_date),
+            })
+    return out
 
 
 def _max_loan_weeks(contract: ContractDB, game_date: str) -> int:
@@ -252,7 +261,7 @@ def _money_in(amount: Optional[float], what: str) -> float:
 def _check_wrestlers(db: Session, world: WorldDB, federation: GameFederationDB, wrestler_ids: Sequence[str],
                      exclude_deal_id: Optional[str] = None) -> Dict[str, tuple]:
     """The home contracts of these wrestlers at this federation, or why one can't be dealt."""
-    rows = {w.id: (c, w) for c, w in _home_contracts(db, world.id, federation.id, wrestler_ids)}
+    rows = {w.id: (c, w) for c, w in _home_contracts(db, world.id, [federation.id], wrestler_ids)}
     for wrestler_id in wrestler_ids:
         if wrestler_id not in rows:
             raise ValueError(f"Everyone in the deal must be an active wrestler signed to {_fed_name(federation)}.")
@@ -291,7 +300,7 @@ def _loan_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner
         raise ValueError("The loan fee can't be negative.")
     lender = None
     for fed in (proposer, partner):
-        if _home_contracts(db, world.id, fed.id, [wrestler_id]):
+        if _home_contracts(db, world.id, [fed.id], [wrestler_id]):
             lender = fed
     if lender is None:
         raise ValueError("Pick an active wrestler signed to one of the two promotions.")
@@ -467,7 +476,7 @@ def _record(db: Session, world: WorldDB, contract: ContractDB, field: str, old, 
 def _leave_vision(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> None:
     from game_service.booking_vision_service import adapt_vision_for_departure
     from models.game_models import BookingVisionDB
-    vision = db.query(BookingVisionDB).filter(BookingVisionDB.federation_id == federation_id).first()
+    vision = lookups.one(db, BookingVisionDB, federation_id=federation_id)
     if vision:
         adapt_vision_for_departure(db, vision, wrestler_id, game_date)
 
@@ -547,7 +556,7 @@ def _accept_loan(db, deal, world, proposer, partner, game_date, log_event) -> No
     borrower = partner if lender is proposer else proposer
     _pay(borrower, lender, terms["fee"], "loan fee")
 
-    home = _home_contracts(db, world.id, lender.id, [terms["wrestler_id"]])[0][0]
+    home = _home_contracts(db, world.id, [lender.id], [terms["wrestler_id"]])[0][0]
     ends_on = advance_game_date(game_date, terms["weeks"] * 7)
     home.status = "loaned"
     _record(db, world, home, "status", "active", "loaned", "loaned_out")
@@ -589,7 +598,7 @@ def _accept_trade(db, deal, world, proposer, partner, game_date, log_event) -> N
             [(wid, partner, proposer) for wid in terms["get_wrestler_ids"]]
     names: Dict[str, List[str]] = {proposer.id: [], partner.id: []}
     for wrestler_id, old_fed, new_fed in moves:
-        contract, wrestler = _home_contracts(db, world.id, old_fed.id, [wrestler_id])[0]
+        contract, wrestler = _home_contracts(db, world.id, [old_fed.id], [wrestler_id])[0]
         contract.federation_id = new_fed.id
         _record(db, world, contract, "federation_id", old_fed.id, new_fed.id, "traded")
         _leave_vision(db, old_fed.id, wrestler_id, game_date)
@@ -730,11 +739,17 @@ def _wrestler(names: Dict[str, str], wrestler_id: Optional[str], salaries: Optio
     return row
 
 
-def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> dict:
-    feds = {f.id: f for f in db.query(GameFederationDB).filter(GameFederationDB.id.in_(
-        [deal.proposer_federation_id, deal.partner_federation_id]))}
-    wrestler_ids = deal_wrestler_ids(deal)
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(wrestler_ids)))
+def _names(db: Session, deals: Iterable[PromoterDealDB]) -> Dict[Any, str]:
+    """Everyone in these deals: wrestler id -> name."""
+    ids = {wid for deal in deals for wid in deal_wrestler_ids(deal)}
+    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all()) if ids else {}
+
+
+def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str,
+              names: Optional[Dict[str, str]] = None) -> dict:
+    """One deal as this side sees it. ``names`` spares a list of deals a query each."""
+    feds = lookups.by_ids(db, GameFederationDB, (deal.proposer_federation_id, deal.partner_federation_id))
+    names = _names(db, [deal]) if names is None else names
     terms = deal.terms or {}
     you_proposed = deal.proposer_federation_id == viewer_federation_id
     out = {
@@ -782,8 +797,7 @@ def host_view(db: Session, deal: PromoterDealDB) -> dict:
     """What the host sees of a deal waiting on them: who moves and any money, but no salaries."""
     feds = {f.id: f for f in db.query(GameFederationDB).filter(GameFederationDB.id.in_(
         [deal.proposer_federation_id, deal.partner_federation_id]))}
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_(deal_wrestler_ids(deal))))
+    names = _names(db, [deal])
     terms = deal.terms or {}
     out = {
         "id": deal.id, "kind": deal.kind, "agreed_on": deal.decided_on,
@@ -823,6 +837,9 @@ def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
         | (PromoterDealDB.partner_federation_id == federation_id),
     ).order_by(PromoterDealDB.created_at.desc(), PromoterDealDB.id.desc()).limit(100).all()
     deals.sort(key=lambda d: open_first.get(d.status, len(STATUSES)))
+    others = [*partners(db, world.id, federation_id), *ai_partners(db, world.id)]
+    crews = dealable_in(db, world, [federation_id, *(fed.id for fed in others)])
+    names = _names(db, deals)
     return {
         "federation_id": federation_id,
         "game_date": world.current_game_date,
@@ -830,11 +847,10 @@ def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
                    "max_trade_each": MAX_TRADE_EACH, "respond_days": RESPOND_DAYS,
                    "min_segments_each": MIN_SEGMENTS_EACH, "max_segments_each": MAX_SEGMENTS_EACH,
                    "min_guest_share": MIN_GUEST_SHARE, "max_guest_share": MAX_GUEST_SHARE},
-        "roster": dealable(db, world, federation_id),
+        "roster": crews[federation_id],
         "shows": upcoming_shows(db, world, federation_id),
         "partners": [{"federation_id": fed.id, "name": _fed_name(fed), "is_ai": bool(fed.is_npc),
-                      "roster": dealable(db, world, fed.id)}
-                     for fed in [*partners(db, world.id, federation_id), *ai_partners(db, world.id)]],
-        "deals": [serialize(db, deal, federation_id) for deal in deals],
+                      "roster": crews[fed.id]} for fed in others],
+        "deals": [serialize(db, deal, federation_id, names) for deal in deals],
         "waiting_on_you": sum(1 for d in deals if d.status == "proposed" and d.partner_federation_id == federation_id),
     }

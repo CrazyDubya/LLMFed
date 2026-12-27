@@ -11,6 +11,7 @@ from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import WrestlerStatsDB
 
 CHARISMA_CAP = 90
@@ -57,7 +58,7 @@ def add_points(stats: Optional[WrestlerStatsDB], points: int) -> Optional[Dict]:
 def _stats(db: Session, wrestler_id: Optional[str]) -> Optional[WrestlerStatsDB]:
     if not wrestler_id:
         return None
-    return db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    return lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
 
 def after_promo(db: Session, wrestler_id: Optional[str], rating: Optional[float]) -> Optional[Dict]:

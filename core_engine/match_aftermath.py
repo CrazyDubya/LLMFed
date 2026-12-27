@@ -9,7 +9,9 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
+from game_service import card_spot, lookups
 from core_engine import match_rules
+from models.defaults import unless_none
 from models.game_models import (
     MatchDB, MatchParticipantDB, GameWrestlerDB, WrestlerStatsDB,
     ChampionshipDB, ChampionshipHistoryDB, WrestlerHistoryDB,
@@ -122,11 +124,7 @@ def _get_wrestler(db: Session, wrestler_id: str):
 def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
     """Get a relationship between two wrestlers (order-independent)."""
     w1, w2 = sorted([id1, id2])
-    return db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    return lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
 
 
 def process_match_aftermath(
@@ -271,7 +269,7 @@ def _handle_title_result(db: Session, match: MatchDB,
     if winner_objs:
         pair_label = " & ".join(w.name for w in winner_objs)
         winner_name = f"{matched_team.name} ({pair_label})" if matched_team else pair_label
-        avg_pop = sum((w.popularity or 50) for w in winner_objs) / len(winner_objs)
+        avg_pop = sum(unless_none(w.popularity, 50) for w in winner_objs) / len(winner_objs)
     else:
         winner_name = "Unknown"
         avg_pop = 50
@@ -408,15 +406,11 @@ def _handle_title_result(db: Session, match: MatchDB,
 
 def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool]:
     """(is_ppv, is_main_event) for the show a match ran on."""
-    from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = card_spot.segment_of(db, match)
     if seg is None:
         return False, False
-    show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
-    return bool(show and show.show_type == "ppv"), bool(last and last[0] == seg.position)
+    show = card_spot.show_of(db, match)
+    return bool(show and show.show_type == "ppv"), card_spot.is_main_event(db, match, seg)
 
 
 def _note_prestige(match: MatchDB, champ, moved: int) -> None:
@@ -653,11 +647,7 @@ def get_chemistry_bonus(db: Session, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
     w1, w2 = sorted([wrestler1_id, wrestler2_id])
-    rel = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    rel = lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
 
     if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
         return 0.0
@@ -678,9 +668,7 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
 
             # Grow specialization from cage, ladder and hardcore matches
             if specialist_skill(match.match_type, match.stipulation):
-                stats = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == p.wrestler_id
-                ).first()
+                stats = lookups.one(db, WrestlerStatsDB, wrestler_id=p.wrestler_id)
                 if stats:
                     grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
@@ -753,7 +741,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
         rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
         if rel:
             trust_drop = BOTCH_TRUST_DROP_MINOR if severity == 2 else BOTCH_TRUST_DROP_SEVERE
-            rel.trust_level = max(0, (rel.trust_level or 50) - trust_drop)
+            rel.trust_level = max(0, unless_none(rel.trust_level, 50) - trust_drop)
             logger.info("Trust between %s and %s dropped by %d to %d (botch on %s)",
                         attacker.name, victim.name, trust_drop, rel.trust_level, move_name)
 
@@ -779,9 +767,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Injury check from dangerous botch
-            stats = db.query(WrestlerStatsDB).filter(
-                WrestlerStatsDB.wrestler_id == victim_id
-            ).first()
+            stats = lookups.one(db, WrestlerStatsDB, wrestler_id=victim_id)
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
             from core_engine.match_db_integration import doctor_steps_in
             if random.random() < injury_risk and not doctor_steps_in(match, victim):
@@ -856,7 +842,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
     # --- Trust DESTROYED between these wrestlers ---
     rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
     if rel:
-        rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, (rel.trust_level or 50) - SHOOT_TRUST_DROP))
+        rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, unless_none(rel.trust_level, 50) - SHOOT_TRUST_DROP))
         rel.rivalry_heat = min(HEAT_MAX, (rel.rivalry_heat or 0) + SHOOT_HEAT_INCREASE)
         rel.real_relationship = "enemies"  # This is personal now
         logger.info("SHOOT: Trust between %s and %s DESTROYED (now %d)",
@@ -872,9 +858,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
         ContractDB.status == "active",
     ).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if fed:
             fine = contract.salary_weekly * SHOOT_FINE_MULTIPLIER
             fed.budget += fine  # Federation collects the fine
@@ -888,7 +872,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Strict federations may also suspend
-            if (fed.kayfabe_strictness or 50) > KAYFABE_STRICTNESS_THRESHOLD:
+            if unless_none(fed.kayfabe_strictness, 50) > KAYFABE_STRICTNESS_THRESHOLD:
                 from game_service.world_ticker import advance_game_date
                 suspension_weeks = random.randint(*SHOOT_SUSPENSION_WEEKS_RANGE)
                 if shooter.is_injured and (shooter.injury_return_date or "") > game_date:

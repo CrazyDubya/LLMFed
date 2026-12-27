@@ -246,6 +246,7 @@ class _World:
 
 def _allowed_as_bot(world, monkeypatch, wrap_as_world=False):
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+    monkeypatch.setattr(llm_policy, "_count_ledgers", lambda db: None)
 
     def run():
         llm_policy.mark_bot_request()
@@ -272,6 +273,7 @@ def test_the_day_advancing_is_the_worlds_even_in_a_bot_request(monkeypatch):
 def test_people_are_unaffected(monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "1")
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+    monkeypatch.setattr(llm_policy, "_count_ledgers", lambda db: None)
     with llm_policy.world_scope(None, _World(bots_use_ai=False)):
         assert llm_policy.allowed("promo_judge") is True
 
