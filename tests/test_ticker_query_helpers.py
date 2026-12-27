@@ -243,3 +243,29 @@ class TestFederationRosterHelpers:
         finally:
             db.close()
             engine.dispose()
+
+    def test_distinct_avoids_sql_distinct_for_postgres_compatibility(self):
+        engine, db = _make_session()
+        try:
+            _seed_world_and_fed(db, world_id="w1", fed_id="f1")
+            _add_wrestler(db, "w-a", "Alpha")
+            _add_wrestler(db, "w-b", "Beta")
+            _add_contract(db, "c1", "w-a", fed_id="f1", world_id="w1")
+            _add_contract(db, "c1-dup", "w-a", fed_id="f1", world_id="w1")
+            _add_contract(db, "c2", "w-b", fed_id="f1", world_id="w1")
+            db.commit()
+
+            statements = []
+            event.listen(engine, "before_cursor_execute", lambda conn, cur, stmt, *a: statements.append(stmt))
+
+            roster = get_federation_roster(db, "f1", distinct=True, order_by=(GameWrestlerDB.id,))
+            assert [w.id for w in roster] == ["w-a", "w-b"]
+
+            roster_ids = get_federation_roster_ids(db, "f1", distinct=True, order_by=(GameWrestlerDB.id,))
+            assert roster_ids == ["w-a", "w-b"]
+
+            assert len(statements) == 2
+            assert all("select distinct" not in stmt.lower() for stmt in statements)
+        finally:
+            db.close()
+            engine.dispose()

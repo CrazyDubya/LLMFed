@@ -155,11 +155,18 @@ def get_federation_roster(
         npc_only=npc_only,
         exclude_injured=exclude_injured,
     )
-    if distinct:
-        query = query.distinct()
     if order_by:
         query = query.order_by(*order_by)
-    return query.all()
+    rows = query.all()
+    if not distinct:
+        return rows
+    seen = set()
+    out: List[GameWrestlerDB] = []
+    for wrestler in rows:
+        if wrestler.id not in seen:
+            seen.add(wrestler.id)
+            out.append(wrestler)
+    return out
 
 
 def get_federation_roster_ids(
@@ -192,11 +199,12 @@ def get_federation_roster_ids(
         npc_only=npc_only,
         exclude_injured=exclude_injured,
     )
-    if distinct:
-        query = query.distinct()
     if order_by:
         query = query.order_by(*order_by)
-    return [row[0] for row in query.all()]
+    ids = [row[0] for row in query.all()]
+    if not distinct:
+        return ids
+    return list(dict.fromkeys(ids))
 
 
 def get_federation_roster_contracts(
