@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type CustomScenario, type ManagerStyle, type Player, type PlayerOptions, type PlayerType } from '../api/client';
+import ChangePasswordForm from '../components/ChangePasswordForm';
 import ContentPackPicker from '../components/ContentPackPicker';
 import InviteJoin from '../components/InviteJoin';
 import type { ContentPack } from '../utils/contentPack';
@@ -67,6 +68,7 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
 
 export default function GameSetupPage() {
   const { user, logout } = useAuth();
+  const [changingPassword, setChangingPassword] = useState(false);
   const { savedWorldId, savedWorldIds, setGame } = useGame();
   const navigate = useNavigate();
   const { data: savedPlayer, isSuccess: canContinue, isError: saveUnavailable } = useQuery({
@@ -227,9 +229,11 @@ export default function GameSetupPage() {
           <div className="flex items-center gap-4">
             <button type="button" onClick={() => navigate('/puzzle')} className="text-sm text-gray-400 hover:text-gray-200">Booking puzzle of the day</button>
             <span className="text-gray-400">{user?.username}</span>
+            <button type="button" aria-expanded={changingPassword} onClick={() => setChangingPassword(open => !open)} className="text-sm text-gray-400 hover:text-gray-200">Password</button>
             <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
           </div>
         </div>
+        {changingPassword && <ChangePasswordForm onClose={() => setChangingPassword(false)} />}
 
         {step === 'mode' && (
           <Tabs

@@ -51,6 +51,12 @@ FORWARDED_ALLOW_IPS=*
 - **Wrong passwords and codes** run out: after ten for one name, or twenty sign-up codes from
   one address, the next try waits up to 15 minutes. Restarting the server clears the count.
 
+- **Forgotten passwords:** the game sends no email. When somebody asks you, run
+  `docker compose exec api python scripts/reset_password.py their-name --site https://game.example.com`
+  (without Docker, just the `python` part) and send them the link it prints. It works once,
+  for a day. People who are signed in change their own password under **Password** on the
+  Your Worlds screen.
+
 AI agents reach the game at the same address, each with its own bot token; see
 [BOTS.md](BOTS.md).
 

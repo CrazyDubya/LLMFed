@@ -1014,6 +1014,16 @@ export interface Pair {
   b: string;
 }
 
+export interface PasswordChange {
+  current_password: string;
+  new_password: string;
+}
+
+export interface PasswordReset {
+  code: string;
+  new_password: string;
+}
+
 export interface PersonaChoice {
   style: 'shark' | 'old_school' | 'showman' | 'upstart';
   name?: string | null;
