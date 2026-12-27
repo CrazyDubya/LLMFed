@@ -11,6 +11,8 @@ from typing import List
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -137,9 +139,7 @@ def build_character_system_prompt(db: Session, wrestler_id: str) -> str:
     from models.game_models import GameWrestlerDB
     from game_service.ticker_query_helpers import get_active_gimmick
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "You are a professional wrestler."
 
@@ -156,13 +156,9 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     )
 
     wrestler_id = wrestler.id
-    stats = db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler_id)
 
     # Core identity
     archetype = gimmick.archetype if gimmick else "anti_hero"
@@ -211,9 +207,7 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
         ContractDB.status == "active",
     ).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if fed:
             parts.append(f"You work for {fed.name}.")
 
@@ -243,9 +237,7 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
             ).all()
             rival_names = []
             for rp in rival_parts[:2]:
-                rival = db.query(GameWrestlerDB).filter(
-                    GameWrestlerDB.id == rp.wrestler_id
-                ).first()
+                rival = lookups.by_id(db, GameWrestlerDB, rp.wrestler_id)
                 if rival:
                     rival_names.append(rival.name)
             if rival_names:
