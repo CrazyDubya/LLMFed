@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import road_agent_service, rng, world_notes
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, RefereeDB, SchoolDB, WorldDB, WrestlerStatsDB,
 )
@@ -87,7 +88,7 @@ def _start(db: Session, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB
                                  gender=w.gender or "male", catchphrase=w.catchphrase, commit=False)
         stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
         if stats is not None:
-            manager.charisma, manager.mic_skill = stats.charisma or 50, stats.mic_skill or 50
+            manager.charisma, manager.mic_skill = unless_none(stats.charisma, 50), unless_none(stats.mic_skill, 50)
     elif job == "trainer":
         school = _open_school(db, fed.id)
         if school is None:

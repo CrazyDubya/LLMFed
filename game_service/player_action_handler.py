@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
@@ -404,7 +405,7 @@ class PlayerActionHandler:
 
         old_pop = wrestler.popularity
         wrestler.popularity = min(100, wrestler.popularity + pop_gain)
-        wrestler.morale = min(100, (wrestler.morale or 50) + 2)
+        wrestler.morale = min(100, unless_none(wrestler.morale, 50) + 2)
 
         result = {
             "quality": quality,

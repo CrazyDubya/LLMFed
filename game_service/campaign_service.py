@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from game_service import world_notes
 from game_service.scenario_service import ACTIVE, CAMPAIGN_ID, CONFIG_KEY as SCENARIO_KEY, WON, Scenario, goal_line
+from models.defaults import unless_none
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
 
 CONFIG_KEY = "campaign"
@@ -101,7 +102,7 @@ def followers(db: Session, world: WorldDB, fed: GameFederationDB) -> List[GameWr
         ContractDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active",
         GameWrestlerDB.is_npc, GameWrestlerDB.is_active, GameWrestlerDB.morale >= HAPPY,
     ).all()
-    rows.sort(key=lambda row: (-((row[0].morale or 0) + (row[1] or 50)), row[0].name, row[0].id))
+    rows.sort(key=lambda row: (-((row[0].morale or 0) + unless_none(row[1], 50)), row[0].name, row[0].id))
     seen: Dict[str, GameWrestlerDB] = {}
     for wrestler, _loyalty in rows:
         seen.setdefault(wrestler.id, wrestler)

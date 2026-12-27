@@ -30,6 +30,7 @@ from game_service.franchise import guidance as guidance_service
 from game_service.franchise import ledger, moves, plans
 from game_service.franchise.deciding import Decision, Option, decide
 from game_service.franchise.moves import Desk, MoveError
+from models.defaults import unless_none
 from models.franchise_models import FranchiseDecisionDB, FranchiseGuidanceDB
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, PlayerDB,
@@ -197,7 +198,7 @@ def ring(d: Desk, wrestler_ids: Sequence[str]) -> Dict[str, float]:
     if not wrestler_ids:
         return {}
     rows = d.db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id.in_(list(wrestler_ids))).all()
-    return {s.wrestler_id: ((s.power or 50) + (s.speed or 50) + (s.technical or 50) + (s.psychology or 50)) / 4
+    return {s.wrestler_id: (unless_none(s.power, 50) + unless_none(s.speed, 50) + unless_none(s.technical, 50) + unless_none(s.psychology, 50)) / 4
             for s in rows}
 
 
@@ -211,13 +212,13 @@ CAREFUL = 0.7  # plan on this much of what a show should make
 
 def _fill(fed: GameFederationDB) -> float:
     """How full a building should be, on an ordinary card."""
-    return clamp((fed.prestige or 20) / 120 + 0.18 + max(0, (fed.momentum or 50) - 50) / 250, 0.25, 1.0)
+    return clamp(unless_none(fed.prestige, 20) / 120 + 0.18 + max(0, unless_none(fed.momentum, 50) - 50) / 250, 0.25, 1.0)
 
 
 def show_nets(fed: GameFederationDB) -> Dict[str, Tuple[int, float, float]]:
     """What a weekly show should clear in each size of building: (seats, rent, what's left)."""
     from game_service.world_service import VENUE_TIERS
-    fill, ticket = _fill(fed), (15 + (fed.prestige or 20) * 0.6) * (0.8 + _fill(fed) * 0.4)
+    fill, ticket = _fill(fed), (15 + unless_none(fed.prestige, 20) * 0.6) * (0.8 + _fill(fed) * 0.4)
     return {tier: (seats, rent, seats * fill * ticket - rent) for tier, (_low, seats, rent) in VENUE_TIERS.items()}
 
 

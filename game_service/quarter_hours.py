@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB,
 )
@@ -112,6 +113,6 @@ def apply(db: Session, show: ShowDB, segments: list[ShowSegmentDB], events: list
             continue
         nudge = POPULARITY_NUDGE if mark == "gained_most" else -POPULARITY_NUDGE
         for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(row["wrestler_ids"])):
-            w.popularity = max(0, min(100, (w.popularity or 50) + nudge))
+            w.popularity = max(0, min(100, unless_none(w.popularity, 50) + nudge))
         verb = "drew" if mark == "gained_most" else "lost"
         events.append(f"{row['label']} {verb} the most viewers ({row['delta']:+,}).")

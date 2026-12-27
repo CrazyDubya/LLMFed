@@ -22,6 +22,7 @@ from game_service.eras import engine, laws, legends, lives, season
 from game_service.eras.state import Era, House, Owner, Person, State, Title, from_dict, say_year
 from game_service.franchise import guidance as guidance_service
 from models.core_models import BotSeatDB, PlayerDB, UserDB, WorldDB, WorldStateDB
+from models.defaults import unless_none
 from models.era_models import EraMomentDB, EraRunDB
 from models.franchise_models import FranchiseGuidanceDB
 from models.game_models import (
@@ -177,13 +178,13 @@ def _people(db: Session, state: State, dice: random.Random, world: WorldDB, hous
         s, c = stats.get(w.id), contracts.get(w.id)
         p = old.get(known["people"].get(w.id))
         age = int(w.age or 25)
-        skill = _between(((s.technical or 50) + (s.psychology or 50) + (s.stamina or 50) + (s.selling or 50) + max(
-            s.power or 50, s.speed or 50, s.brawling or 50, s.aerial or 50)) / 5 if s else 50, 50, 5, 99)
+        skill = _between((unless_none(s.technical, 50) + unless_none(s.psychology, 50) + unless_none(s.stamina, 50) + unless_none(s.selling, 50) + max(
+            unless_none(s.power, 50), unless_none(s.speed, 50), unless_none(s.brawling, 50), unless_none(s.aerial, 50))) / 5 if s else 50, 50, 5, 99)
         if p is None:
             p = Person(state.new_id(), w.name, w.gender or "male", state.year - age, skill, min(99.0, skill + max(0, 30 - age) * dice.uniform(0.4, 2.2)),
                        50.0, 30.0, debut=state.year - int(w.experience_years or 0))
         p.name, p.skill, p.ceiling = w.name, skill, max(p.ceiling, skill)
-        p.mic = _between(((s.charisma or 50) + (s.mic_skill or 50)) / 2 if s else 50, 50)
+        p.mic = _between((unless_none(s.charisma, 50) + unless_none(s.mic_skill, 50)) / 2 if s else 50, 50)
         p.star, p.mood = _between(w.popularity, 40), _between(w.morale, 60)
         p.peak, p.loyalty = max(p.peak, p.star), _between(s.loyalty if s else 50, 50, 5, 95)
         p.ego = _between(s.backstage_politics if s else 50, 50, 5, 95)

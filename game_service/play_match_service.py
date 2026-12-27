@@ -32,6 +32,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, MatchDB, MatchParticipantDB, PlayedMatchDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
 )
@@ -104,10 +105,10 @@ def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
     if s is None:
         return 50
     if name == "best":
-        return max(s.power or 50, s.technical or 50, s.aerial or 50, s.brawling or 50)
+        return max(unless_none(s.power, 50), unless_none(s.technical, 50), unless_none(s.aerial, 50), unless_none(s.brawling, 50))
     if name == "finisher":
-        return getattr(s, FINISHER_STAT.get(w.finisher_type or "", "power"), 50) or 50
-    return getattr(s, name, 50) or 50
+        return unless_none(getattr(s, FINISHER_STAT.get(w.finisher_type or "", "power"), 50), 50)
+    return unless_none(getattr(s, name, 50), 50)
 
 
 def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:

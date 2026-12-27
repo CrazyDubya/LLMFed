@@ -9,6 +9,7 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, SocialMediaPostDB, GimmickHistoryDB, ContractDB, GameFederationDB,
     WrestlerBackstoryDB, StorylineDB, StorylineParticipantDB,
@@ -117,7 +118,7 @@ def _create_social_post(
 
     # Determine post type based on kayfabe commitment and the federation's
     # social media policy — a strict_kayfabe fed keeps everyone in character.
-    in_character = (wrestler.kayfabe_commitment or 50) * (0.3 if policy == "free" else 0.6)
+    in_character = unless_none(wrestler.kayfabe_commitment, 50) * (0.3 if policy == "free" else 0.6)
     roll = random.random() * 100
 
     if policy == "strict_kayfabe":
@@ -370,7 +371,7 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
         pop_change = random.randint(3, 12)
 
     wrestler.popularity = max(0, min(100, wrestler.popularity + pop_change))
-    wrestler.social_media_following = (wrestler.social_media_following or 1000) + random.randint(500, 5000)
+    wrestler.social_media_following = unless_none(wrestler.social_media_following, 1000) + random.randint(500, 5000)
     post.popularity_impact = pop_change
 
     # --- NEW: Storyline heat boost from viral posts ---

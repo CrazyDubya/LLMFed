@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import lifecycle_constants as LC
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MentorshipDB, WrestlerStatsDB,
 )
@@ -56,7 +57,7 @@ def is_veteran(w: GameWrestlerDB) -> bool:
 
 
 def cap_for(mentor_level: Optional[int]) -> int:
-    return max(0, min(SKILL_CAP, int(mentor_level or 50) - CAP_BELOW_MENTOR))
+    return max(0, min(SKILL_CAP, int(unless_none(mentor_level, 50)) - CAP_BELOW_MENTOR))
 
 
 def level(stats: Optional[WrestlerStatsDB], skill: str) -> int:

@@ -16,6 +16,7 @@ from typing import Callable, List
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
     ContractDB, ShowDB, TalentOfferDB,
@@ -91,7 +92,7 @@ def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
     ).all()}
 
     for fed in feds:
-        momentum = fed.momentum or 50
+        momentum = unless_none(fed.momentum, 50)
 
         # Recent show quality (check last show)
         last_show = shows_by_fed.get(fed.id)
@@ -143,13 +144,13 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
     if not feds:
         return
 
-    total_momentum = sum(f.momentum or 50 for f in feds)
+    total_momentum = sum(unless_none(f.momentum, 50) for f in feds)
     if total_momentum == 0:
         return
 
     for fed in feds:
         # Market share proportional to momentum
-        target_share = ((fed.momentum or 50) / total_momentum) * 100
+        target_share = (unless_none(fed.momentum, 50) / total_momentum) * 100
         current = fed.market_share or 0
         # Gradual shift toward target (10% per week)
         fed.market_share = round(current + (target_share - current) * 0.1, 1)
@@ -161,7 +162,7 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
             strengths = dict(fed.regional_strength or {})
             current_regional = strengths.get(region, 50)
             strengths[region] = round(
-                max(0, min(100, current_regional + ((fed.momentum or 50) - current_regional) * 0.1)), 1,
+                max(0, min(100, current_regional + (unless_none(fed.momentum, 50) - current_regional) * 0.1)), 1,
             )
             fed.regional_strength = strengths
 
@@ -446,7 +447,7 @@ def _sign_offered_talent(
     events.append(f"{wrestler.name} signs with {fed_name}!")
     _get_news_service().generate_signing_news(db, world.id, wrestler.name, fed_name, game_date)
     if fed:
-        fed.momentum = min(100, (fed.momentum or 50) + 3)
+        fed.momentum = min(100, unless_none(fed.momentum, 50) + 3)
 
 
 def _vacate_on_departure(db: Session, wrestler: GameWrestlerDB, seller: GameFederationDB,

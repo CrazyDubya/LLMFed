@@ -5,6 +5,7 @@ Each tick processes player actions, AI decisions, scheduled shows,
 storyline progression, economy, and world events.
 """
 
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, PlayerActionDB, GameFederationDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, MatchDB,
@@ -1352,7 +1353,7 @@ class WorldTicker:
         month = game_date[5:7]
         if month in ("07", "08") and get_day_of_week(game_date) == MONDAY:
             for fed in get_active_federations(self.db, self.world.id):
-                fed.momentum = min(100, (fed.momentum or 50) + 2)
+                fed.momentum = min(100, unless_none(fed.momentum, 50) + 2)
 
         if game_date.endswith("-12-01"):
             from game_service import season_service
@@ -1700,8 +1701,8 @@ class WorldTicker:
 
         boosted = 0
         for w in wrestlers:
-            if (w.morale or 50) < 60:
-                w.morale = min(100, (w.morale or 50) + 5)
+            if unless_none(w.morale, 50) < 60:
+                w.morale = min(100, unless_none(w.morale, 50) + 5)
                 boosted += 1
 
         if boosted:

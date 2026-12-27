@@ -11,6 +11,7 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     WorldNewsDB, ShowDB, ShowSegmentDB, MatchParticipantDB,
     GameFederationDB, GameWrestlerDB,
@@ -262,7 +263,7 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
             )
 
         # Momentum
-        momentum = fed.momentum or 50
+        momentum = unless_none(fed.momentum, 50)
         if momentum > 75:
             dirt_items.append(
                 f"{fed_name} is red hot right now. Everything they touch turns to gold."

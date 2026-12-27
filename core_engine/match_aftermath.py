@@ -10,6 +10,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
+from models.defaults import unless_none
 from models.game_models import (
     MatchDB, MatchParticipantDB, GameWrestlerDB, WrestlerStatsDB,
     ChampionshipDB, ChampionshipHistoryDB, WrestlerHistoryDB,
@@ -269,7 +270,7 @@ def _handle_title_result(db: Session, match: MatchDB,
     if old_holder_id == winner_id:
         # Successful title defense
         moved = title_prestige.apply(champ, title_prestige.defense_change(
-            rating, (winner.popularity or 50) if winner else 50,
+            rating, unless_none(winner.popularity, 50) if winner else 50,
             is_ppv=is_ppv, is_main_event=is_main,
         ))
         if moved:
@@ -310,7 +311,7 @@ def _handle_title_result(db: Session, match: MatchDB,
         if active_reign and active_reign.reign_start:
             reign_days = title_prestige.days_between(active_reign.reign_start, game_date)
         moved = title_prestige.apply(champ, title_prestige.change_delta(
-            reign_days, rating, (winner.popularity or 50) if winner else 50,
+            reign_days, rating, unless_none(winner.popularity, 50) if winner else 50,
         ))
         if moved:
             _note_prestige(match, champ, moved)
@@ -713,7 +714,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
         rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
         if rel:
             trust_drop = BOTCH_TRUST_DROP_MINOR if severity == 2 else BOTCH_TRUST_DROP_SEVERE
-            rel.trust_level = max(0, (rel.trust_level or 50) - trust_drop)
+            rel.trust_level = max(0, unless_none(rel.trust_level, 50) - trust_drop)
             logger.info("Trust between %s and %s dropped by %d to %d (botch on %s)",
                         attacker.name, victim.name, trust_drop, rel.trust_level, move_name)
 
@@ -816,7 +817,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
     # --- Trust DESTROYED between these wrestlers ---
     rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
     if rel:
-        rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, (rel.trust_level or 50) - SHOOT_TRUST_DROP))
+        rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, unless_none(rel.trust_level, 50) - SHOOT_TRUST_DROP))
         rel.rivalry_heat = min(HEAT_MAX, (rel.rivalry_heat or 0) + SHOOT_HEAT_INCREASE)
         rel.real_relationship = "enemies"  # This is personal now
         logger.info("SHOOT: Trust between %s and %s DESTROYED (now %d)",
@@ -848,7 +849,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Strict federations may also suspend
-            if (fed.kayfabe_strictness or 50) > KAYFABE_STRICTNESS_THRESHOLD:
+            if unless_none(fed.kayfabe_strictness, 50) > KAYFABE_STRICTNESS_THRESHOLD:
                 from game_service.world_ticker import advance_game_date
                 suspension_weeks = random.randint(*SHOOT_SUSPENSION_WEEKS_RANGE)
                 if shooter.is_injured and (shooter.injury_return_date or "") > game_date:

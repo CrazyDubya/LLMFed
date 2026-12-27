@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from game_service import divisions
 from game_service import promoter_tournament_service as tournaments
 from game_service.tournament_service import TournamentBracket, TournamentFormat, create_tournament
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, ShowDB, WorldDB, WorldNewsDB, WorldStateDB,
 )
@@ -139,7 +140,7 @@ def _draw(name: str, teams: Dict[str, List[GameWrestlerDB]]) -> TournamentBracke
 
     def ranked(slot: int) -> List[str]:
         found = [people[slot] for people in teams.values() if len(people) > slot]
-        return [str(w.id) for w in sorted(found, key=lambda w: (-(w.popularity or 50), w.name, w.id))]
+        return [str(w.id) for w in sorted(found, key=lambda w: (-unless_none(w.popularity, 50), w.name, w.id))]
 
     first, second = ranked(0), ranked(1)
     bracket = create_tournament(name, TournamentFormat.SINGLE_ELIMINATION, first + second, wrestler_names=names)
