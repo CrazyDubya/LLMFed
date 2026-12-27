@@ -70,10 +70,9 @@ def weekly(db: Session, fed: GameFederationDB) -> int:
     step, limit = eff["morale"], eff["morale_limit"]
     if not step:
         return 0
-    roster = (db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id)
-              .filter(ContractDB.federation_id == fed.id, ContractDB.status == "active",
-                      GameWrestlerDB.is_active.is_(True))
-              .distinct().order_by(GameWrestlerDB.id).all())
+    signed = db.query(ContractDB.wrestler_id).filter(ContractDB.federation_id == fed.id, ContractDB.status == "active")
+    roster = (db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(signed), GameWrestlerDB.is_active.is_(True))
+              .order_by(GameWrestlerDB.id).all())
     moved = 0
     for w in roster:
         morale = w.morale if w.morale is not None else 75

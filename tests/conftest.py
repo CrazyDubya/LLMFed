@@ -61,11 +61,16 @@ def fake_llm(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
     """Clear in-memory rate-limit counters so tests do not leak quota across cases."""
+    from api_gateway import tries
     from api_gateway.limiter import limiter
 
     limiter._storage.reset()
+    tries.passwords.clear()
+    tries.signup_codes.clear()
     yield
     limiter._storage.reset()
+    tries.passwords.clear()
+    tries.signup_codes.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -106,3 +111,12 @@ def small_api(small, monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: token)
     small.db.commit()
     return Api(small, TestClient(app, base_url="http://localhost"), token)
+
+
+@pytest.fixture(autouse=True)
+def _a_fresh_llm_day():
+    """What the server spent on the LLM today is kept for the process, so don't carry it between tests."""
+    from game_service import llm_policy
+
+    llm_policy.reset_server_day()
+    yield

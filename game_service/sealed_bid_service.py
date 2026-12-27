@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import league_rules, rng, world_notes
+from models.defaults import unless_none
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, WorldDB
 from models.ids import stable_key
 
@@ -181,7 +182,7 @@ def _settle(db: Session, world: WorldDB, state: Dict[str, Any], wrestler_id: str
         count = "The only bid" if len(ranked) == 1 else f"The best of {len(ranked)} bids"
         line = f"Sealed-bid night: {w.name} signs with {fed.name}. {count} took it."
         log_event("talent_signing", line, [w.id, fed.id], 8)
-        fed.momentum = min(100, (fed.momentum or 50) + 3)
+        fed.momentum = min(100, unless_none(fed.momentum, 50) + 3)
     for fid in night["bids"]:
         if fid in place and (winner is None or fid != winner[2]):
             private(f"Your bid for {w.name} finished {place[fid]} of {len(ranked)}.", federation_ids=[fid])
