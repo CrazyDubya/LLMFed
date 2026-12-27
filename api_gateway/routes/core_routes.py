@@ -454,8 +454,8 @@ async def health_check():
 
 
 @router.get("/metrics/performance", tags=["monitoring"], summary="Performance Metrics")
-async def get_performance_metrics(current_user: TokenData = Depends(get_current_user)):
-    """Get performance metrics for API endpoints.
+async def get_performance_metrics(current_user: TokenData = Depends(require_role("admin"))):
+    """Performance metrics by route, for admins.
 
     Distinct path from GET /metrics (metrics_routes.py's system-wide
     snapshot — LLM budget/circuit breaker/websocket stats) — the two
