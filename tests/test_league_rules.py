@@ -123,7 +123,7 @@ def test_salary_cap_and_roster_max_stop_signings(db):
     _sign(db, "pricey", salary=2000)  # exactly at the cap is fine
     _wrestler(db, "fourth")
     with pytest.raises(league_rules.LeagueRuleError, match="would have 4 wrestlers, and the most is 3"):
-        _sign(db, "fourth", salary=0)
+        _sign(db, "fourth", salary=2000)
     # AI promotions aren't bound.
     _roster(db, "ai", 5, salary=9000)
     _sign(db, "fourth", fed="ai", salary=9000)

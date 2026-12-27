@@ -108,20 +108,20 @@ def _resolve(as_user, sessions, world_id, feds, host_salary, guest_salary, prest
 def test_the_higher_salary_wins_even_when_asked_second(world):
     as_user, sessions, world_id, feds = world
     wrestler_id, host_action, guest_action = _resolve(
-        as_user, sessions, world_id, feds, 1500, 2500, prestige=(90, 10),
+        as_user, sessions, world_id, feds, 4500, 5500, prestige=(90, 10),
     )
     assert _signed_to(sessions, world_id, wrestler_id) == [feds[GUEST]]
     assert _outcome(as_user, GUEST, world_id, guest_action)[0] == "completed"
     status, result = _outcome(as_user, HOST, world_id, host_action)
     assert status == "failed"
     assert result == {"error": OUTBID}
-    assert "2500" not in str(result)
+    assert "5500" not in str(result)
 
 
 def test_on_equal_pay_the_more_prestigious_promotion_wins(world):
     as_user, sessions, world_id, feds = world
     wrestler_id, host_action, guest_action = _resolve(
-        as_user, sessions, world_id, feds, 2000, 2000, prestige=(40, 70),
+        as_user, sessions, world_id, feds, 5000, 5000, prestige=(40, 70),
     )
     assert _signed_to(sessions, world_id, wrestler_id) == [feds[GUEST]]
     assert _outcome(as_user, HOST, world_id, host_action) == ("failed", {"error": OUTBID})
@@ -130,7 +130,7 @@ def test_on_equal_pay_the_more_prestigious_promotion_wins(world):
 def test_on_equal_pay_and_prestige_whoever_asked_first_wins(world):
     as_user, sessions, world_id, feds = world
     wrestler_id, host_action, guest_action = _resolve(
-        as_user, sessions, world_id, feds, 2000, 2000, prestige=(60, 60),
+        as_user, sessions, world_id, feds, 5000, 5000, prestige=(60, 60),
     )
     assert _signed_to(sessions, world_id, wrestler_id) == [feds[HOST]]
     assert _outcome(as_user, GUEST, world_id, guest_action) == ("failed", {"error": OUTBID})
@@ -139,7 +139,7 @@ def test_on_equal_pay_and_prestige_whoever_asked_first_wins(world):
 def test_other_failures_keep_their_own_reason(world):
     as_user, sessions, world_id, feds = world
     wrestler_id = _free_agent(sessions, world_id)
-    action = _sign(as_user, HOST, world_id, feds[HOST], wrestler_id, 1500)
+    action = _sign(as_user, HOST, world_id, feds[HOST], wrestler_id, 5000)
     with sessions.begin() as db:
         db.add(ContractDB(
             world_id=world_id, wrestler_id=wrestler_id, federation_id=feds[GUEST],
