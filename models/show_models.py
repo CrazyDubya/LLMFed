@@ -7,7 +7,7 @@ from sqlalchemy import (
     Column, String, Integer, Float, DateTime, JSON, ForeignKey, Text, Boolean,
     Index, UniqueConstraint, false,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 from datetime import datetime, timezone
 
 from models.db_models import Base
@@ -132,13 +132,14 @@ class MatchDB(Base):
     winner_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
     finish_type = Column(String(30), nullable=True)
     finish_description = Column(Text, nullable=True)
-    referee_id = Column(String, nullable=True, index=False)  # who refereed it (referees.id)
+    referee_id = Column(String, nullable=True, index=True)  # who refereed it (referees.id)
     match_rating = Column(Float, nullable=True)  # 0.0 - 5.0 stars
     crowd_heat = Column(Integer, default=50)  # Final crowd heat level
     duration_minutes = Column(Integer, nullable=True)
     is_completed = Column(Boolean, default=False)
     # Detailed simulation data
-    simulation_log = Column(JSON, default=list)  # Tick-by-tick events
+    # Tick-by-tick events. Nearly all of a match's bytes, and only a replay reads it, so it loads when asked for.
+    simulation_log = deferred(Column(JSON, default=list))
     # Booth lines for the highlight spots (game_service.commentary_service)
     commentary = Column(JSON(none_as_null=True), nullable=True)
     # Match-level notes for screens: how it moved a belt, what the crowd thought.
@@ -189,7 +190,7 @@ class MatchEventDB(Base):
     target_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     event_type = Column(String(30), nullable=False)  # move, reversal, highspot, finish, etc.
     description = Column(Text, nullable=False)
-    crowd_reaction = Column(String(30), nullable=True)
+    crowd_reaction = Column(Text, nullable=True)
     heat_change = Column(Integer, default=0)
     momentum_change = Column(Integer, default=0)
     damage = Column(Integer, default=0)

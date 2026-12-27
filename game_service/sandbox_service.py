@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import injuries
+from game_service import injuries, lookups
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, WorldDB, WrestlerStatsDB
 
 CONFIG_KEY = "sandbox"
@@ -72,7 +72,7 @@ def set_wrestler(db: Session, world: WorldDB, w: GameWrestlerDB, changes: Dict[s
     for name in FEELINGS:
         if changes.get(name) is not None:
             setattr(w, name, int(changes[name]))
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
     for name, value in (changes.get("stats") or {}).items():
         if name not in STATS:
             raise SandboxError(f"There's no skill called {name}.")

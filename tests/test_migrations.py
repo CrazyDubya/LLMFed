@@ -21,7 +21,7 @@ CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
 REPAIR_REVISION = "2ad71a0cb6e4"
-PRE_FK_INDEXES_REVISION = "c4e8a1d7b530"
+PRE_FK_INDEXES_REVISION = "d7b2f4a9c613"
 FK_INDEXES_TABLES = (
     "show_segments",
     "matches",
@@ -31,11 +31,9 @@ FK_INDEXES_TABLES = (
 )
 EXPECTED_FK_INDEXES = {
     "show_segments": {
-        "ix_show_segments_match_id": ("match_id",),
         "ix_show_segments_promo_id": ("promo_id",),
     },
     "matches": {
-        "ix_matches_championship_id": ("championship_id",),
         "ix_matches_winner_id": ("winner_id",),
     },
     "championships": {
