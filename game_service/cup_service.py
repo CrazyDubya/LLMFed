@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service import divisions
+from game_service import divisions, lookups
 from game_service import promoter_tournament_service as tournaments
 from game_service.tournament_service import TournamentBracket, TournamentFormat, create_tournament
 from models.defaults import unless_none
@@ -48,7 +48,7 @@ class CupError(ValueError):
 
 
 def _row(db: Session, world_id: str) -> Optional[WorldStateDB]:
-    return db.query(WorldStateDB).filter_by(world_id=world_id, key=KEY).first()
+    return lookups.one(db, WorldStateDB, world_id=world_id, key=KEY)
 
 
 def _save(db: Session, world_id: str, value: Dict[str, Any]) -> None:

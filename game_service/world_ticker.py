@@ -20,8 +20,13 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import (
-    backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    adopted_town_service, ai_deal_service, booker_service, business_cycle_service, contest_service, crowdfund_service, couples_service, culture_service, cup_service, fantasy_service, festival_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed, touring_title_service, writers_room_service,
+    adopted_town_service, ai_deal_service, backstage_talk_service, booker_service, briefcase_service,
+    business_cycle_service, business_office, contest_service, contract_renewal_service, couples_service,
+    crowdfund_service, culture_service, cup_service, fantasy_service, festival_service, finance_service,
+    incident_service, inter_federation_service, life_event_service, llm_policy, llm_tape, lookups,
+    manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng,
+    road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service,
+    tick_feed, touring_title_service, writers_room_service,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -183,7 +188,7 @@ class WorldTicker:
 
     def __init__(self, db: Session, world_id: str):
         self.db = db
-        self.world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        self.world = lookups.by_id(db, WorldDB, world_id)
         if not self.world:
             raise ValueError(f"World {world_id} not found")
         self.feed: list = []
@@ -197,6 +202,10 @@ class WorldTicker:
             if world is None:
                 raise ValueError("World not found")
             self.world = world
+        # Every step of the day asks for wrestlers and promotions by id. Read the world's once and keep them at hand.
+        lookups.hold(self.db, "cast", self.db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == self.world.id))
+        lookups.hold(self.db, "feds", self.db.query(GameFederationDB).filter(
+            GameFederationDB.world_id == self.world.id))
         # The world's LLM settings (mode, daily budget) apply to everything
         # the tick runs; its LLM spend is written to the world's ledger
         # before the commit below.
@@ -659,9 +668,7 @@ class WorldTicker:
             adapt_vision_for_hot_act, adapt_vision_for_cold_act,
         )
 
-        vision = self.db.query(BookingVisionDB).filter(
-            BookingVisionDB.federation_id == fed.id,
-        ).first()
+        vision = lookups.one(self.db, BookingVisionDB, federation_id=fed.id)
         if not vision:
             return
 
@@ -869,9 +876,7 @@ class WorldTicker:
 
         # Weight by injury_prone stat
         victim = random.choice(wrestlers)
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == victim.id
-        ).first()
+        stats = lookups.one(self.db, WrestlerStatsDB, wrestler_id=victim.id)
 
         injury_chance = (stats.injury_prone if stats else 30) / 100
         if random.random() > injury_chance:
@@ -902,9 +907,7 @@ class WorldTicker:
             ).first()
             if not contract:
                 return
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == contract.federation_id,
-            ).first()
+            vision = lookups.one(self.db, BookingVisionDB, federation_id=contract.federation_id)
             if vision:
                 adapt_vision_for_injury(self.db, vision, victim.id, weeks_out, game_date)
 
@@ -1058,9 +1061,7 @@ class WorldTicker:
         def _tick_vision_departure():
             from models.game_models import BookingVisionDB
             from game_service.booking_vision_service import adapt_vision_for_departure
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == federation_id,
-            ).first()
+            vision = lookups.one(self.db, BookingVisionDB, federation_id=federation_id)
             if vision:
                 adapt_vision_for_departure(self.db, vision, wrestler_id, game_date)
 
@@ -1183,7 +1184,9 @@ class WorldTicker:
             teamed_ids.add(t.wrestler2_id)
 
         # Look for high-chemistry pairs not already teamed
-        relationships = self.db.query(WrestlerRelationshipDB).filter(
+        relationships = self.db.query(
+            WrestlerRelationshipDB.wrestler1_id, WrestlerRelationshipDB.wrestler2_id,
+        ).filter(
             WrestlerRelationshipDB.world_id == self.world.id,
             WrestlerRelationshipDB.matches_together >= 3,
             WrestlerRelationshipDB.chemistry_score >= 3.5,
@@ -1200,8 +1203,8 @@ class WorldTicker:
                 continue
 
             # Check compatible alignment
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler2_id).first()
+            w1 = lookups.by_id(self.db, GameWrestlerDB, rel.wrestler1_id)
+            w2 = lookups.by_id(self.db, GameWrestlerDB, rel.wrestler2_id)
             if not w1 or not w2 or w1.is_injured or w2.is_injured:
                 continue
             if w1.alignment != w2.alignment and "tweener" not in (w1.alignment, w2.alignment):
@@ -1236,8 +1239,8 @@ class WorldTicker:
         ).all()
 
         for team in teams:
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler2_id).first()
+            w1 = lookups.by_id(self.db, GameWrestlerDB, team.wrestler1_id)
+            w2 = lookups.by_id(self.db, GameWrestlerDB, team.wrestler2_id)
             if not w1 or not w2:
                 continue
 
@@ -1788,9 +1791,7 @@ class WorldTicker:
         most_wins_wrestler = None
         most_wins_count = 0
         if win_counts:
-            most_wins_wrestler = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id == win_counts[0]
-            ).first()
+            most_wins_wrestler = lookups.by_id(self.db, GameWrestlerDB, win_counts[0])
             most_wins_count = win_counts[1]
 
         # Federation of the year (highest momentum)
@@ -1817,9 +1818,7 @@ class WorldTicker:
         if wrestler_of_year:
             awards.append(f"Wrestler of the Year: {wrestler_of_year.name} (Popularity: {wrestler_of_year.popularity})")
         if best_show:
-            fed = self.db.query(GameFederationDB).filter(
-                GameFederationDB.id == best_show.federation_id
-            ).first()
+            fed = lookups.by_id(self.db, GameFederationDB, best_show.federation_id)
             fed_name = (fed.short_name or fed.name) if fed else "Unknown"
             awards.append(f"Show of the Year: {best_show.name} by {fed_name} ({best_show.overall_rating:.1f} stars)")
         if best_match and best_match.match_rating:

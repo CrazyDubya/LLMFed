@@ -36,7 +36,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session, object_session
 
-from game_service import content_pack_service
+from game_service import content_pack_service, lookups
 from models.defaults import unless_none
 from models.game_models import (
     CelebrityAppearanceDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
@@ -150,7 +150,7 @@ def skill(db: Session, row: CelebrityAppearanceDB, on: str) -> int:
     days = max(0, min(TRAIN_CAP_DAYS, _days(plan.get("since") or on, on)))
     points = SKILL_START[star["athlete"]] + days * SKILL_PER_DAY
     if plan.get("trainer_id"):
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=plan["trainer_id"]).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=plan['trainer_id'])
         if stats is not None:
             points += TRAINER_MAX * (unless_none(stats.psychology, 50) + unless_none(stats.technical, 50)) / 200
     return int(round(min(100, points)))

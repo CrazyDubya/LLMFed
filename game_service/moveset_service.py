@@ -14,7 +14,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core_engine.match_data import MOVES
-from game_service import world_notes
+from game_service import lookups, world_notes
 from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, PlayerDB, WrestlerStatsDB
 from models.ids import stable_key
@@ -76,7 +76,7 @@ def can_change(db: Session, user_id: str, wrestler: GameWrestlerDB) -> bool:
 
 def view(db: Session, wrestler: GameWrestlerDB, user_id: str) -> Dict[str, Any]:
     changed = chosen(db, wrestler.world_id)
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     editable = can_change(db, user_id, wrestler)
     return {"moves": [{"name": n, "move": b, "kind": k} for n, b, k in of(wrestler.id, stats, changed)],
             "own": wrestler.id in changed, "can_change": editable,

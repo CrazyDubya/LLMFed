@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import drive_service, notification_service, pact_service, sealed_bid_service
+from game_service import drive_service, lookups, notification_service, pact_service, sealed_bid_service
 from game_service.audit_service import record_change
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
@@ -67,7 +67,7 @@ def _round(amount: float) -> float:
 
 def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
     """What the wrestler is worth on the open market, without noise or a budget cap."""
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     ring, charisma = 50.0, 50
     if stats:
         ring = (unless_none(stats.power, 50) + unless_none(stats.speed, 50) + unless_none(stats.technical, 50) + unless_none(stats.psychology, 50)) / 4
@@ -510,7 +510,7 @@ def _agent_speaks(db: Session, renewal: ContractRenewalDB, salary: float) -> Non
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
     if world is None or wrestler is None:
         return
-    profile = db.query(CareerProfileDB).filter_by(wrestler_id=wrestler.id).first()
+    profile = lookups.one(db, CareerProfileDB, wrestler_id=wrestler.id)
     style = (profile.agent if profile else None) or "none"
     renewal.agent_line, _ = agent_voice.line(db, world, renewal, wrestler, style, salary,
                                              db.get(GameFederationDB, renewal.federation_id))

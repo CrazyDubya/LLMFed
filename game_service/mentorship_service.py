@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import lifecycle_constants as LC
+from game_service import lifecycle_constants as LC, lookups
 from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MentorshipDB, WrestlerStatsDB,
@@ -40,7 +40,7 @@ class MentorshipError(ValueError):
 
 
 def _stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
-    return db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    return lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
 
 def _roster_ids(db: Session, federation_id: str) -> set:

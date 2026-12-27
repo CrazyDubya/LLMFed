@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import GameFederationDB, OwnerTargetDB, ShowDB, WorldDB
 
@@ -103,7 +104,7 @@ def current(db: Session, fed: GameFederationDB, today: str) -> Optional[OwnerTar
     if not _player_run(fed) or not today:
         return None
     label, start, end = quarter_of(today)
-    row = db.query(OwnerTargetDB).filter_by(federation_id=fed.id, quarter=label).first()
+    row = lookups.one(db, OwnerTargetDB, federation_id=fed.id, quarter=label)
     if row is None:
         row = OwnerTargetDB(world_id=fed.world_id, federation_id=fed.id, quarter=label, starts_on=start,
                             ends_on=end, start_budget=float(fed.budget or 0), targets=_goals(db, fed, start))

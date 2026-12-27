@@ -23,7 +23,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from game_service.persona_service import ARCHETYPE_VOICE_STYLES, ARCHETYPES, get_active_gimmick
 from models.defaults import unless_none
 from models.game_models import (
@@ -120,7 +120,7 @@ def _active(w: GameWrestlerDB) -> None:
 
 
 def profile(db: Session, world: WorldDB, wrestler_id: str) -> CareerProfileDB:
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=wrestler_id)
     if p is None:
         p = CareerProfileDB(world_id=world.id, wrestler_id=wrestler_id, agent="none",
                             side_earnings=0, hurt_matches=0)
@@ -315,7 +315,7 @@ def set_agent(db: Session, world: WorldDB, wrestler_id: str, style: str) -> Care
 
 def counter_terms(db: Session, wrestler_id: str, world: Optional[WorldDB], default_room: float) -> tuple[float, bool, float]:
     """For contract talks: (counter room, whether the promotion is put off, agent fee share)."""
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=wrestler_id)
     agent = AGENTS.get(p.agent if p else "none", AGENTS["none"])
     if agent["room"] is None:
         return default_room, False, 0.0
@@ -399,7 +399,7 @@ def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> Career
         w.morale = _clamp(unless_none(w.morale, 50) - 3)
         outcome += ", but you said too much and the clip is everywhere"
     if kind == "seminar":
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
         if stats is not None:
             stats.psychology = _clamp(unless_none(stats.psychology, 50) + 1)
             outcome += ", and +1 psychology"
@@ -435,7 +435,7 @@ def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
         target = db.get(GameWrestlerDB, target_id)
         if target is None or target.world_id != world.id or not target.is_active or target.id == w.id:
             raise ValueError("Wrestler not found")
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
     talk = (unless_none(stats.charisma, 50) + unless_none(stats.mic_skill, 50)) // 2 if stats else 50
     roll = _roll(world, f"career-post:{stable_key(w.id)}:{world.current_game_date}")
     engagement = _clamp(talk // 2 + unless_none(w.popularity, 50) // 3 + int(roll * 25))
@@ -548,7 +548,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
 
 def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
     w = _wrestler(db, world, wrestler_id)
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == w.id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=w.id)
     today = world.current_game_date
     current = get_active_gimmick(db, w.id)
     history = db.query(GimmickHistoryDB).filter(GimmickHistoryDB.wrestler_id == w.id).order_by(

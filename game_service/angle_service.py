@@ -25,6 +25,7 @@ import random
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, ShowDB, ShowSegmentDB, StorylineDB,
@@ -181,7 +182,7 @@ def add_to_card(db: Session, show: ShowDB, kind: str, wrestler: GameWrestlerDB,
 
 
 def _talent(db: Session, w: GameWrestlerDB) -> float:
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
     charisma = stats.charisma if stats and stats.charisma is not None else 50
     mic = stats.mic_skill if stats and stats.mic_skill is not None else 50
     pop = w.popularity if w.popularity is not None else 50
@@ -318,8 +319,10 @@ def npc_angle_for_card(db: Session, show: ShowDB, booked_ids: set[str]) -> tuple
         StorylineDB.status.in_(["active", "climax"]),
         StorylineDB.storyline_type.in_(sl_kinds()),
     ).order_by(StorylineDB.heat.desc()).all()
+    from game_service import storyline_service
+    casts = storyline_service.casts(db, [feud.id for feud in feuds])
     for feud in feuds:
-        ids = [p.wrestler_id for p in feud.participants[:2]]
+        ids = casts.get(feud.id, [])[:2]
         if len(ids) < 2 or set(ids) & booked_ids:
             continue
         a, b = db.get(GameWrestlerDB, ids[0]), db.get(GameWrestlerDB, ids[1])

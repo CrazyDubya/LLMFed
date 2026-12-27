@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import asking_price
+from game_service import asking_price, lookups
 from game_service.franchise import guidance as guidance_service
 from game_service.franchise.ledger import after
 from models.franchise_models import FranchiseGuidanceDB
@@ -394,7 +394,7 @@ def run(d: Desk, move: str, params: Optional[Mapping[str, Any]] = None) -> str:
 
 
 def school_of(d: Desk) -> Optional[SchoolDB]:
-    return d.db.query(SchoolDB).filter(SchoolDB.world_id == d.world.id, SchoolDB.federation_id == d.fed.id).first()
+    return lookups.one(d.db, SchoolDB, federation_id=d.fed.id)
 
 
 def trainees(d: Desk, status: str) -> List[TraineeDB]:

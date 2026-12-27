@@ -11,8 +11,9 @@ from collections import defaultdict
 from datetime import date
 from typing import Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Bundle, Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerBackstoryDB, GimmickHistoryDB,
@@ -418,15 +419,11 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
     if random.random() > 0.03:
         return None
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return None
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler_id)
 
     # Weight event types by persona
     real_personality = (backstory.real_personality if backstory else {}) or {}
@@ -491,9 +488,7 @@ def _weeks_between(start: str, today: str) -> int:
 
 def process_life_event_effects(db: Session, event: LifeEventDB, game_date: Optional[str] = None):
     """Apply a week of a life event to the wrestler. It weighs on them for ``LIFE_EVENT_WEEKS``, then it's over."""
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == event.wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, event.wrestler_id)
     if not wrestler:
         return
 
@@ -504,9 +499,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB, game_date: Optio
         wrestler.morale = max(0, min(100, wrestler.morale + delta))
 
     # Update backstory stability
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler.id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler.id)
     if backstory:
         if event.severity >= 7:
             backstory.personal_life_stability = max(
@@ -699,9 +692,7 @@ def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
 
     Returns list of collision dicts: {type, description, severity}.
     """
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler.id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler.id)
 
     active_events = db.query(LifeEventDB).filter(
         LifeEventDB.wrestler_id == wrestler.id,
@@ -710,7 +701,7 @@ def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
     ).all()
 
     def find_wrestler(wrestler_id):
-        return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+        return lookups.by_id(db, GameWrestlerDB, wrestler_id)
 
     return _detect_collisions(
         wrestler, backstory, active_events, _wrestler_relationships(db, wrestler.id), find_wrestler,
@@ -741,7 +732,10 @@ def detect_world_collision_events(db: Session, world_id: str):
     rel = WrestlerRelationshipDB
     candidate_relationships = defaultdict(list)
     related_ids = set()
-    for wrestler_id, relationship in db.query(GameWrestlerDB.id, rel).join(
+    for wrestler_id, relationship in db.query(
+        GameWrestlerDB.id,
+        Bundle("rel", rel.wrestler1_id, rel.wrestler2_id, rel.real_relationship, rel.kayfabe_alignment),
+    ).join(
         rel, (rel.wrestler1_id == GameWrestlerDB.id) | (rel.wrestler2_id == GameWrestlerDB.id),
     ).filter(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active):
         if _relationship_collision(relationship):
@@ -821,9 +815,7 @@ def migrate_existing_wrestlers(db: Session, world_id: str):
 
     count = 0
     for wrestler in wrestlers:
-        backstory = db.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
+        backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler.id)
         if not backstory:
             generate_backstory(db, wrestler)
             count += 1

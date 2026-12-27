@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import content_pack_service, llm_policy
+from game_service import content_pack_service, llm_policy, lookups
 from models.defaults import unless_none
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
@@ -94,7 +94,7 @@ RATING_MISSES_TO_LEAVE = 2
 # ---------------------------------------------------------------------------
 
 def row(db: Session, federation_id: str) -> Optional[FederationBusinessDB]:
-    return db.query(FederationBusinessDB).filter(FederationBusinessDB.federation_id == federation_id).first()
+    return lookups.one(db, FederationBusinessDB, federation_id=federation_id)
 
 
 def get_or_create(db: Session, fed: GameFederationDB) -> FederationBusinessDB:

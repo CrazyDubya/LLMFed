@@ -14,6 +14,7 @@ from typing import List, Optional, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
@@ -42,9 +43,7 @@ logger = logging.getLogger(__name__)
 
 def _get_wrestler_stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
     """Fetch a wrestler's stats row (returns None if missing)."""
-    return db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    return lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
 
 # -- Group 1: Aging, Physical Decline & Career Arc --------------------------
@@ -370,9 +369,7 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
         ChampionshipHistoryDB.wrestler_id == wrestler_id,
     ).count()
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     years = wrestler.experience_years or 0 if wrestler else 0
 
     participations = db.query(MatchParticipantDB).join(MatchDB).filter(

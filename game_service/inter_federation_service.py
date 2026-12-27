@@ -16,6 +16,7 @@ from typing import Callable, List
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
@@ -81,15 +82,12 @@ def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
         shows_by_fed.setdefault(show.federation_id, show)
 
     roster_ids = {fed.id: set() for fed in feds}
-    for contract in db.query(ContractDB).filter(
+    for federation_id, wrestler_id in db.query(ContractDB.federation_id, ContractDB.wrestler_id).filter(
         ContractDB.federation_id.in_(fed_ids),
         ContractDB.status == "active",
-    ).all():
-        roster_ids[contract.federation_id].add(contract.wrestler_id)
-    wrestler_ids = {wid for roster in roster_ids.values() for wid in roster}
-    wrestlers_by_id = {w.id: w for w in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(wrestler_ids),
-    ).all()}
+    ):
+        roster_ids[federation_id].add(wrestler_id)
+    wrestlers_by_id = lookups.by_ids(db, GameWrestlerDB, (wid for roster in roster_ids.values() for wid in roster))
 
     for fed in feds:
         momentum = unless_none(fed.momentum, 50)
@@ -489,9 +487,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "expired"
             continue
 
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == offer.wrestler_id
-        ).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, offer.wrestler_id)
         if not wrestler or not wrestler.is_npc:
             continue
 
@@ -509,9 +505,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             accept_chance -= 0.1  # Popular wrestlers are pickier
 
         if random.random() < accept_chance:
-            fed = db.query(GameFederationDB).filter(
-                GameFederationDB.id == offer.federation_id
-            ).first()
+            fed = lookups.by_id(db, GameFederationDB, offer.federation_id)
             # Accept: buy out and end the old contract, create a new one
             seller = db.get(GameFederationDB, current.federation_id) if current else None
             if current:

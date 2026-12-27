@@ -15,7 +15,7 @@ from typing import Callable
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from game_service import asking_price
+from game_service import asking_price, lookups
 from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
 from models.defaults import unless_none
 from models.game_models import (
@@ -371,9 +371,7 @@ class PlayerActionHandler:
         setattr(stats, stat_name, new_val)
 
         # Training fatigues the wrestler slightly
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if wrestler:
             wrestler.condition = max(0, wrestler.condition - random.randint(2, 5))
 
@@ -385,15 +383,11 @@ class PlayerActionHandler:
         target_id = data.get("target_wrestler_id")
         direction = data.get("direction", "")
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = lookups.one(self.db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
         # Promo quality based on charisma + mic skill
         charisma = stats.charisma if stats else 50
@@ -453,9 +447,7 @@ class PlayerActionHandler:
         Cooldown: 1 request per game week (7 ticks).
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -547,9 +539,7 @@ class PlayerActionHandler:
         Can spark a storyline if player popularity > 40.
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -651,7 +641,7 @@ class PlayerActionHandler:
             game_date=self.world.current_game_date,
             commit=False,
         )
-        wrestler = self.db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         return {"member_id": member.id, "role": member.role,
                 "wrestler_name": wrestler.name if wrestler else wrestler_id}
 
@@ -678,7 +668,7 @@ class PlayerActionHandler:
         if not stable_id:
             raise ValueError("stable_id required")
         from models.game_models import StableDB
-        stable = self.db.query(StableDB).filter_by(id=stable_id).first()
+        stable = lookups.by_id(self.db, StableDB, stable_id)
         if not stable:
             raise ValueError("Stable not found")
         stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
@@ -760,7 +750,7 @@ class PlayerActionHandler:
         storyline_id = data.get("storyline_id")
         if not storyline_id:
             raise ValueError("storyline_id required")
-        storyline = self.db.query(StorylineDB).filter_by(id=storyline_id).first()
+        storyline = lookups.by_id(self.db, StorylineDB, storyline_id)
         if not storyline:
             raise ValueError("Storyline not found")
 

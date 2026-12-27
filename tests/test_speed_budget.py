@@ -15,7 +15,7 @@ from models.db_models import Base
 
 DAYS = 28
 # Statements per day over the first four weeks of world seed 42, savepoints left out.
-PER_DAY = 420
+PER_DAY = 310
 
 
 def test_a_day_stays_inside_its_database_budget():
