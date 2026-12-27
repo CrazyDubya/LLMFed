@@ -3,6 +3,7 @@
 import contextvars
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -245,6 +246,7 @@ class _World:
 
 def _allowed_as_bot(world, monkeypatch, wrap_as_world=False):
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+    monkeypatch.setattr(llm_policy, "_count_ledgers", lambda db: None)
 
     def run():
         llm_policy.mark_bot_request()
@@ -271,6 +273,7 @@ def test_the_day_advancing_is_the_worlds_even_in_a_bot_request(monkeypatch):
 def test_people_are_unaffected(monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "1")
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+    monkeypatch.setattr(llm_policy, "_count_ledgers", lambda db: None)
     with llm_policy.world_scope(None, _World(bots_use_ai=False)):
         assert llm_policy.allowed("promo_judge") is True
 
@@ -301,9 +304,42 @@ def test_people_are_unaffected(monkeypatch):
     ("POST", "/game/worlds/W/invites", False),
     ("DELETE", "/game/worlds/W", False),
     ("POST", "/game/new-game", False),
+    # The moves added since bot seats arrived: a bot has what a person has.
+    ("POST", "/game/federations/F/deals", True),
+    ("POST", "/game/deals/D/accept", True),
+    ("POST", "/game/deals/D/host", False),
+    ("POST", "/game/incidents/I/respond", True),
+    ("POST", "/game/federations/F/business/tv", True),
+    ("POST", "/game/federations/OTHER/business/tv", False),
+    ("POST", "/game/worlds/W/school", True),
+    ("POST", "/game/worlds/OTHER/school", False),
+    ("POST", "/game/worlds/W/brands", True),
+    ("POST", "/game/shows/S/copy-last-card", True),
+    ("PATCH", "/worlds/W/federations/F/ppv-calendar/P", True),
+    ("PATCH", "/worlds/W/federations/OTHER/ppv-calendar/P", False),
+    ("PUT", "/game/worlds/W/league-clock", False),
+    ("PUT", "/game/worlds/W/bot-settings", False),
 ])
 def test_token_scope(method, path, ok):
     assert bots.allowed(method, path, "W", "F") is ok
+
+
+def test_every_write_route_is_allowed_or_refused_on_purpose():
+    """A new promoter move that nobody decided about would quietly leave agents behind."""
+    undecided, both = [], []
+    for path, ops in app.openapi()["paths"].items():
+        filled = re.sub(r"\{[^}]+\}", "X", path.replace("{world_id}", "W").replace("{federation_id}", "F"))
+        refused = any(re.fullmatch(pattern, path) for pattern in bots.REFUSED_MOVES.values())
+        for method in ops:
+            if method.upper() == "GET":
+                continue
+            ok = bots.allowed(method, filled, "W", "F")
+            if not ok and not refused:
+                undecided.append(f"{method.upper()} {path}")
+            if ok and refused:
+                both.append(f"{method.upper()} {path}")
+    assert not undecided, f"Allow these for bot seats, or list them in REFUSED_MOVES: {undecided}"
+    assert not both, f"Allowed and listed as refused: {both}"
 
 
 def test_no_federation_means_no_writes():

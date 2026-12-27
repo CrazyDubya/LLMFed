@@ -1,6 +1,6 @@
 """Per-world LLM settings and spend: mode, daily budget and usage ledger."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,9 +21,12 @@ class LLMSettingsUpdate(BaseModel):
     mode: Optional[str] = Field(default=None, description="off, key_moments or full")
     daily_budget_usd: Optional[float] = Field(default=None, ge=0)
     clear_daily_budget: bool = Field(
-        default=False, description="Remove the daily cap (daily_budget_usd is ignored)",
+        default=False, description="Remove the daily cap, where the server allows it (daily_budget_usd is ignored)",
     )
     overrides: Optional[Dict[str, bool]] = None
+    big_nights: Optional[Literal["yours", "all", "none"]] = Field(
+        default=None, description="Which pay-per-views part of the budget is saved for")
+    big_night_share: Optional[float] = Field(default=None, ge=0, le=llm_policy.MAX_BIG_NIGHT_SHARE)
 
 
 def _world_or_404(db: Session, world_id: str):
@@ -70,6 +73,10 @@ def api_update_llm_settings(
     if unknown:
         raise HTTPException(status_code=422, detail=f"unknown features: {', '.join(unknown)}")
 
+    most = llm_policy.world_budget_max()
+    if most is not None and (data.clear_daily_budget or (data.daily_budget_usd or 0) > most):
+        raise HTTPException(status_code=422, detail=f"A world on this server can spend at most ${most:.2f} a day on AI.")
+
     settings = llm_policy.get_settings(world)
     if data.mode is not None:
         settings["mode"] = data.mode
@@ -79,6 +86,10 @@ def api_update_llm_settings(
         settings["daily_budget_usd"] = data.daily_budget_usd
     if data.overrides is not None:
         settings["overrides"] = data.overrides
+    if data.big_nights is not None:
+        settings["big_nights"] = data.big_nights
+    if data.big_night_share is not None:
+        settings["big_night_share"] = data.big_night_share
     saved = llm_policy.set_settings(world, settings)
     db.commit()
     return {"world_id": world.id, "settings": saved, "server_enabled": llm_policy.env_enabled()}

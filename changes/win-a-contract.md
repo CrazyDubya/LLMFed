@@ -1,0 +1,1 @@
+- **Win a contract.** Put on an eight-week contest for nine newcomers. Each week brings a challenge, everybody else in the world votes on the bottom two, and one goes home. You can overrule the vote once. The last one left signs with you.

@@ -120,7 +120,7 @@ def start(db: Session, world: WorldDB, fed: GameFederationDB, kind: str, a_id: s
     from game_service import respect_service
     truce = respect_service.at_peace(db, a_id, b_id, world.current_game_date)
     if truce:
-        raise ValueError(f"They shook hands after their last feud; no new feud between them until {truce}")
+        raise TemplateError(f"They shook hands after their last feud; no new feud between them until {truce}")
     storyline = create_storyline(db, world.id, fed.id, wrestler_ids=[a_id, b_id], storyline_type="feud",
                                  name=p["name"], description=f"A {p['label'].lower()} feud: {p['beats'][0]['title']}.",
                                  game_date=world.current_game_date)

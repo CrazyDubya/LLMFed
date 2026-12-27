@@ -1,0 +1,1 @@
+- **AI promotions pay for the stars they take:** when an AI promotion signs someone out of a running deal, it now pays the promotion that loses them four weeks of the old salary, the same fee a player promoter pays. It can't sign them if it can't pay. A champion who leaves gives up the belt, the old booking plan drops them, and the new deal has an end date.

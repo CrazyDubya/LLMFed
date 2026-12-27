@@ -1,0 +1,1 @@
+- **Benefit nights.** Give a TV or house show's gate to a hurt wrestler or a cause. You lose the money, and your roster's morale and your fans' loyalty go up.

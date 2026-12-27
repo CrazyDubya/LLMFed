@@ -20,6 +20,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import touring_title_service
+from models.defaults import unless_none
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
 )
@@ -61,6 +63,8 @@ def attach(db: Session, match: MatchDB, unify_id: str) -> Dict:
         raise UnificationError("Both titles need a champion to unify them.")
     if set(_competitors(db, match)) != {keep.current_holder_id, other.current_holder_id}:
         raise UnificationError("The two champions have to be the two wrestlers in the match.")
+    for shared in (keep, other):
+        touring_title_service.check_free(db, shared, "unify")
     match.notes = {**(match.notes or {}), "unify_with": other.id}
     return {"keep": keep.id, "retire": other.id}
 
@@ -79,7 +83,7 @@ def settle(db: Session, match: MatchDB, game_date: str) -> Optional[Dict]:
         reign.reign_end = game_date
         reign.defenses = other.defenses or 0
         reign.how_lost = "unified"
-    keep.prestige = min(100, max(keep.prestige or 50, other.prestige or 50) + UNIFY_PRESTIGE_BONUS)
+    keep.prestige = min(100, max(unless_none(keep.prestige, 50), unless_none(other.prestige, 50)) + UNIFY_PRESTIGE_BONUS)
     other.current_holder_id = None
     other.current_reign_start = None
     other.is_active = False
@@ -139,7 +143,7 @@ def split(db: Session, federation_id: str, title_id: str, name: str) -> Champion
     if taken is not None:
         raise UnificationError("Your promotion already has an active title by that name.")
     child = ChampionshipDB(world_id=parent.world_id, federation_id=federation_id, name=name,
-                           prestige=max(MIN_SPLIT_PRESTIGE, (parent.prestige or 50) - SPLIT_PRESTIGE_DROP),
+                           prestige=max(MIN_SPLIT_PRESTIGE, unless_none(parent.prestige, 50) - SPLIT_PRESTIGE_DROP),
                            weight_class=parent.weight_class, division=parent.division, brand_id=parent.brand_id,
                            is_tag_team=parent.is_tag_team, is_active=True, parent_id=parent.id, defenses=0)
     db.add(child)

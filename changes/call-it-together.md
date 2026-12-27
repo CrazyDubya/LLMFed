@@ -1,0 +1,1 @@
+- **Call it together:** when two wrestler players meet in a match, their calls stay sealed until both have picked the same moment, then play off each other. Setting up someone's big move pays off, two big moves can collide and a patient counter beats a finisher. Either can pick ahead.

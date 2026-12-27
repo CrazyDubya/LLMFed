@@ -1,0 +1,1 @@
+- **King and Queen of the Ring on air:** the yearly tournament is fought on real shows. AI promotions seed a men's and a women's bracket on June 1, book the bouts on their TV, and save the final for a pay-per-view when one is close. Your promotion can run both too, from the Tournaments page in June and July. It used to be settled by dice in a day, in one mixed bracket.

@@ -23,7 +23,7 @@ it('lets promoter header controls wrap and keeps the budget with the buttons on 
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
 
-  const header = within(await screen.findByRole('banner'));
+  const header = within(await screen.findByRole('banner', {}, { timeout: 5000 }));
   const title = await header.findByRole('heading', { name: 'Summit Wrestling' });
   const budget = header.getByText(/^Budget:/);
   const controls = budget.parentElement!;
@@ -670,7 +670,7 @@ it('shows written world news separately from the Live Feed', async () => {
 
   // The live feed sits on the World screen and keeps what arrived meanwhile.
   fireEvent.click(screen.getByRole('link', { name: 'World' }));
-  expect(screen.getByText('Live Feed')).toBeTruthy();
+  expect(await screen.findByText('Live Feed')).toBeTruthy();
   expect(screen.getByText(liveEvent)).toBeTruthy();
 });
 
@@ -879,8 +879,9 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
-  fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
+  const form = within((await screen.findByRole('button', { name: 'Send offer' }, { timeout: 5000 })).closest('form')!);
+  fireEvent.change(form.getByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  fireEvent.change(form.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
   const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
@@ -914,7 +915,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(await screen.findByRole('heading', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 

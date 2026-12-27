@@ -21,7 +21,8 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
+from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
 
@@ -34,6 +35,8 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
+# (roll below, shortest, longest) in weeks: 65% minor, 25% moderate, 10% severe, about four weeks on average.
+LENGTHS = ((0.65, 1, 3), (0.90, 4, 8), (1.0, 9, 16))
 PLANS = ("rest", "rush", "written_off", "time_off", "suspended", "left_town")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
@@ -57,6 +60,13 @@ def severity_for(weeks: int) -> str:
     return "severe"
 
 
+def weeks_out(rand: Callable[[], float] = random.random) -> int:
+    """How long a match injury keeps someone out: most are knocks, a few cost a season."""
+    roll, spread = rand(), rand()
+    low, high = next(((low, high) for share, low, high in LENGTHS if roll < share), LENGTHS[-1][1:])
+    return min(high, low + int(spread * (high - low + 1)))
+
+
 def condition_risk(condition: Optional[int]) -> float:
     """How much more likely an injury is for someone booked worn down."""
     c = 100 if condition is None else condition
@@ -65,6 +75,13 @@ def condition_risk(condition: Optional[int]) -> float:
     if c <= WORN_CONDITION:
         return MAX_CONDITION_RISK
     return 1.0 + (MAX_CONDITION_RISK - 1.0) * (SAFE_CONDITION - c) / (SAFE_CONDITION - WORN_CONDITION)
+
+
+def law_risk(world: Optional[WorldDB]) -> float:
+    """How much more or less the ring hurts under this world's own laws (game_service.eras.laws). 1 in an ordinary world."""
+    rules = (((world.world_config or {}).get("eras") or {}).get("rules") or {}) if world is not None else {}
+    danger = rules.get("danger")
+    return 1.0 if not isinstance(danger, (int, float)) else round(0.4 + 1.7 * max(0.0, min(1.0, danger)), 2)
 
 
 def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random.random) -> str:
@@ -228,10 +245,10 @@ def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
 def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """After the day's shows: working hurt can make an injury worse, and healed rushes end."""
     events = []
-    rushed = [w for w in db.query(GameWrestlerDB).filter(
+    hurt: list[GameWrestlerDB] = lookups.rows(db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True),
-        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id).all()
-        if (w.injury or {}).get("plan") == "rush"]
+        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id))
+    rushed = [w for w in hurt if (w.injury or {}).get("plan") == "rush"]
     for w in rushed:
         injury = dict(w.injury)
         if not injury.get("heals_on") or injury["heals_on"] <= game_date:
@@ -262,7 +279,7 @@ def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
     injury = wrestler.injury or {}
     wrestler.injury = None
     if injury.get("plan") == "written_off":
-        wrestler.popularity = min(100, (wrestler.popularity or 50) + RETURN_POP)
+        wrestler.popularity = min(100, unless_none(wrestler.popularity, 50) + RETURN_POP)
         return f"{wrestler.name} is back, and the crowd is glad to see them."
     if injury.get("plan") == "left_town":
         from game_service import stakes_service

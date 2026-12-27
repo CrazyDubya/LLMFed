@@ -885,8 +885,17 @@ class TestDatabaseCheckpoints:
         assert branch_segs == []
 
 
+def test_a_checkpoint_holds_the_same_json_whatever_the_batch(db_session, world_with_data):
+    from game_service import snapshot_service
+    from models.game_models import GameWrestlerDB
 
-
-
-
-
+    world_id = world_with_data.id
+    db_session.add_all([GameWrestlerDB(world_id=world_id, name=f"Extra {i} \u00e9") for i in range(5)])
+    db_session.flush()  # rows still unsaved are part of the checkpoint too
+    state = json.loads(gzip.decompress(create_snapshot(db_session, world_id)["data"]))
+    for model in snapshot_service._model_classes_by_table().values():
+        if model.__tablename__ == "worlds":
+            continue
+        rows = db_session.query(model).filter(snapshot_service._world_scope(model.__table__, world_id)).all()
+        plain = json.loads(json.dumps([snapshot_service._serialize_row(row) for row in rows], default=str))
+        assert state["tables"][model.__tablename__] == plain, model.__tablename__

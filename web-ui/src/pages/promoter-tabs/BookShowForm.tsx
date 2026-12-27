@@ -262,6 +262,11 @@ export default function BookShowForm({
                 {' '}{Math.abs(Math.round(market.crowd_memory.fill_change * 100))}% of the room.
               </p>
             )}
+            {market?.favorites && market.favorites.length > 0 && (
+              <p className="mt-1 text-xs text-gray-400">
+                This crowd has adopted {market.favorites.join(', ')}. Book them and the building answers.
+              </p>
+            )}
             {market?.saturation && market.saturation.fill_change < 0 && (
               <p className="text-xs text-amber-300" data-testid="market-saturation">
                 {market.saturation.shows} shows in {market.saturation.region} in the last 30 days: the crowd is

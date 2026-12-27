@@ -192,7 +192,7 @@ STAMINA_WEAR_FACTOR = 0.5            # Fraction of stamina loss applied to condi
 HEALTH_WEAR_FACTOR = 0.3             # Fraction of health loss applied to condition
 INJURY_HEALTH_THRESHOLD = 20         # Health below which injury check occurs
 DEFAULT_INJURY_PRONE = 30            # Default injury_prone stat if not found
-INJURY_PRONE_DIVISOR = 200           # Divisor for injury probability
+INJURY_PRONE_DIVISOR = 400           # Divisor for injury probability: 1 in 13 for an average, badly beaten wrestler
 
 # ---------------------------------------------------------------------------
 # Trust penalty
