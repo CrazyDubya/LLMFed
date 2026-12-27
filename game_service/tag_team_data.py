@@ -8,6 +8,7 @@ import random
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import GameWrestlerDB, WrestlerStatsDB, TagTeamDB
 
 
@@ -76,10 +77,10 @@ def generate_tag_team_name(
 
     Returns (team_name, finisher_name).
     """
-    stats1 = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w1.id).first()
-    stats2 = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w2.id).first()
+    stats1 = lookups.one(db, WrestlerStatsDB, wrestler_id=w1.id)
+    stats2 = lookups.one(db, WrestlerStatsDB, wrestler_id=w2.id)
 
-    cat1, cat2 = _classify_style(stats1), _classify_style(stats2)
+    cat1, cat2 = _classify_style(stats1), _classify_style(stats2)  # type: ignore[arg-type]
     pool_key = cat1 if cat1 == cat2 else "mixed"
 
     # Pick from pool, avoiding names already used in this world

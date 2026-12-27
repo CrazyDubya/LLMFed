@@ -21,8 +21,9 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
+from game_service import lookups
 from models.core_models import WorldDB, WorldStateDB
 from models.show_models import MatchDB, MatchEventDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import SocialMediaPostDB
@@ -41,7 +42,7 @@ def _before(day: str, days: int) -> str:
 
 
 def _cursor_row(db: Session, world_id: str) -> WorldStateDB:
-    row = db.query(WorldStateDB).filter_by(world_id=world_id, key=STATE_KEY).first()
+    row = lookups.one(db, WorldStateDB, world_id=world_id, key=STATE_KEY)
     if row is None:
         row = WorldStateDB(world_id=world_id, key=STATE_KEY, value={})
         db.add(row)
@@ -96,7 +97,7 @@ def weekly(db: Session, world: WorldDB, game_date: str) -> Dict[str, int]:
 
     shows = _next_shows(db, world.id, cursor.get("matches"), _before(game_date, DETAIL_DAYS))
     if shows:
-        for match in db.query(MatchDB).filter(
+        for match in db.query(MatchDB).options(undefer(MatchDB.simulation_log)).filter(
             MatchDB.id.in_(_match_ids([sid for _, sid in shows])), MatchDB.is_completed.is_(True),
         ):
             done["matches"] += trim(match)

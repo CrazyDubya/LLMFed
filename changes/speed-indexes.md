@@ -1,0 +1,1 @@
+- **Faster lookups in an old world.** Three new indexes find a match's show, a title's matches and a referee's matches without reading every row the world ever made (migration `d7b2f4a9c613`). A match's blow-by-blow is read only when a replay asks for it, and short JSON values are decoded without the extra trip around the decoder. Nothing a player sees changes.

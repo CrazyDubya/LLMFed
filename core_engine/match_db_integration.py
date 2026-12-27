@@ -6,6 +6,7 @@ and the match simulation engine.  Includes ``simulate_match_from_db`` (the
 main entry point used by world_ticker) and ``_generate_post_match_angle``.
 """
 
+from game_service import card_spot, lookups
 from game_service.divisions import PRONOUNS
 import random
 import logging
@@ -97,11 +98,7 @@ def simulate_match_from_db(
     # Fetch each participant's wrestler and stats rows once and reuse them
     # below, rather than re-querying per wrestler during setup or injury checks.
     participant_wrestler_ids = [p.wrestler_id for p in participants_db]
-    wrestlers_by_id = {
-        w.id: w for w in db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_(participant_wrestler_ids),
-        ).all()
-    }
+    wrestlers_by_id = lookups.by_ids(db, GameWrestlerDB, participant_wrestler_ids)
     stats_by_id = {
         s.wrestler_id: s for s in db.query(WrestlerStatsDB).filter(
             WrestlerStatsDB.wrestler_id.in_(participant_wrestler_ids),
@@ -313,12 +310,9 @@ def simulate_match_from_db(
     # (matches have no direct show_id — reached via the booking segment).
     venue_capacity = None
     try:
-        from models.show_models import ShowSegmentDB, ShowDB
-        segment = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
-        if segment:
-            show = db.query(ShowDB).filter(ShowDB.id == segment.show_id).first()
-            if show:
-                venue_capacity = show.capacity
+        show = card_spot.show_of(db, match)
+        if show:
+            venue_capacity = show.capacity
     except Exception:
         pass  # Venue lookup is optional — falls back to the momentum approximation
 
@@ -326,10 +320,8 @@ def simulate_match_from_db(
     referee_trait = referee_name = None
     try:
         from game_service import referee_service
-        from models.show_models import ShowDB as _Show, ShowSegmentDB as _Segment
-        segment_for_ref = db.query(_Segment).filter(_Segment.match_id == match.id).first()
-        show_for_ref = db.get(_Show, segment_for_ref.show_id) if segment_for_ref else None
-        ref = referee_service.for_match(db, match, show_for_ref,
+        segment_for_ref = card_spot.segment_of(db, match)
+        ref = referee_service.for_match(db, match, card_spot.show_of(db, match),
                                         segment_for_ref.position if segment_for_ref else None)
         referee_trait = ref.trait if ref else None
         referee_name = ref.name if ref else None
@@ -493,7 +485,7 @@ def simulate_match_from_db(
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
                         from models.game_models import WorldDB
-                        world = db.query(WorldDB).filter(WorldDB.id == match.world_id).first()
+                        world = lookups.by_id(db, WorldDB, match.world_id)
                         if world:
                             match_date = world.current_game_date
                     if not match_date:
@@ -544,6 +536,10 @@ def _generate_post_match_angle(
         if not loser_id:
             return None
 
+        if db.query(StableMemberDB.id).filter(
+                StableMemberDB.wrestler_id.in_((result.winner_id, loser_id)), StableMemberDB.is_active).first() is None:
+            return None  # neither has anyone to run in for them
+
         # Check if winner is in a heel stable — faction beatdown chance
         winner_member = db.query(StableMemberDB).filter_by(
             wrestler_id=result.winner_id, is_active=True
@@ -563,7 +559,7 @@ def _generate_post_match_angle(
                         GameWrestlerDB.id.in_(attacker_ids[:2])
                     ).all()
                     attacker_names = " & ".join(a.name for a in attackers)
-                    victim = db.query(GameWrestlerDB).filter_by(id=loser_id).first()
+                    victim = lookups.by_id(db, GameWrestlerDB, loser_id)
                     desc = random.choice(POST_MATCH_ATTACK).format(
                         attackers=f"{stable.name} ({attacker_names})",
                         victim=victim.name if victim else "the loser"
@@ -644,17 +640,13 @@ def _title_prestige(db, match):
 def _read_crowd(db, match, wrestlers_by_id, participants_db, game_date):
     """The crowd's read of a match, from the show it is on. None off a show."""
     from core_engine import crowd as crowd_mod
-    from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = card_spot.segment_of(db, match)
     if seg is None:
         return None
-    show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    show = card_spot.show_of(db, match)
     people = [wrestlers_by_id[p.wrestler_id] for p in participants_db if p.wrestler_id in wrestlers_by_id]
     return crowd_mod.read(
         db, match, people, show,
-        is_main_event=bool(last and last[0] == seg.position),
+        is_main_event=card_spot.is_main_event(db, match, seg),
         game_date=game_date or (show.game_date if show else None),
     )

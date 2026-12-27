@@ -1,6 +1,15 @@
 """Per-world LLM policy: whether a world may call the LLM, for what, and what it spent.
 
-Two switches decide whether an LLM call happens:
+Two switches decide whether an LLM call happens, and two limits belong to the server:
+
+* ``LLMFED_WORLD_DAILY_BUDGET_MAX_USD`` (env, default 1.0) is the most any one
+  world may spend a day, whatever its host picks. ``none`` leaves it to hosts.
+* ``LLMFED_DAILY_BUDGET_USD`` (env, default 5.0) is the most the whole server may
+  spend a day, all worlds and everything outside a world together. ``none``
+  removes it. The total is kept in memory and picked up from the worlds' own
+  ledgers after a restart.
+
+The switches:
 
 * ``LLMFED_USE_LLM`` (env) is the server-wide ceiling. Unset means no world
   can call the LLM, whatever its own settings say.
@@ -8,7 +17,7 @@ Two switches decide whether an LLM call happens:
 
       {
           "mode": "off" | "key_moments" | "full",   # default "off"
-          "daily_budget_usd": float | None,          # default 1.0; None = no cap
+          "daily_budget_usd": float | None,          # default 1.0; None = as much as the server allows
           "overrides": {feature: bool, ...},         # optional
       }
 
@@ -19,11 +28,12 @@ Two switches decide whether an LLM call happens:
 
 Inside :func:`world_scope` the world's setting applies, spend is counted per
 feature, and a world that reached its daily budget falls back to templates
-for the rest of that (UTC) day. Just before each call, the most it could cost
+for the rest of that (UTC) day. The same goes for every world once the server
+reached its own. Just before each call, the most it could cost
 (its prompt plus every output token it may use) is checked against what is
 left, so the last call of the day can't run past the cap. Spend is stored in ``WorldStateDB`` under the
 ``llm_usage`` key, one entry per UTC date. Outside any world scope (scripts)
-only the env switch applies, as before.
+only the env switch and the server's budget apply.
 
 The legacy agent engine (``/engine/advance``) has no world, so it runs inside
 :func:`legacy_scope`: the env switch still applies, and its spend counts
@@ -36,6 +46,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -80,8 +91,38 @@ def env_enabled() -> bool:
 
 
 # Daily LLM spend cap (USD) for a world that has not set its own. A world can
-# raise or lower it, or store None to remove the cap.
+# lower it, or raise it as far as the server allows.
 DEFAULT_DAILY_BUDGET_USD = 1.0
+DEFAULT_SERVER_DAILY_BUDGET_USD = 5.0
+WORLD_MAX_ENV = "LLMFED_WORLD_DAILY_BUDGET_MAX_USD"
+SERVER_BUDGET_ENV = "LLMFED_DAILY_BUDGET_USD"
+
+
+def _env_budget(name: str, default: float) -> Optional[float]:
+    """A budget in USD from the environment: ``none`` for no limit, the default when unset or unreadable."""
+    raw = os.getenv(name, "").strip().lower()
+    if raw in ("none", "off", "unlimited"):
+        return None
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1.0
+    if value >= 0:  # not for "nan" either
+        return value
+    logger.warning("Ignoring %s=%r; using $%.2f", name, raw, default)
+    return default
+
+
+def world_budget_max() -> Optional[float]:
+    """The most one world may spend a day, or None when that's up to its host."""
+    return _env_budget(WORLD_MAX_ENV, DEFAULT_DAILY_BUDGET_USD)
+
+
+def server_daily_budget() -> Optional[float]:
+    """The most the whole server may spend a day, or None for no limit."""
+    return _env_budget(SERVER_BUDGET_ENV, DEFAULT_SERVER_DAILY_BUDGET_USD)
 
 
 # Saving some of the day's budget for the shows that matter most. With one of
@@ -109,7 +150,7 @@ def normalize_settings(raw: Any) -> Dict[str, Any]:
     if "daily_budget_usd" in raw:
         budget = raw["daily_budget_usd"]
         if budget is None:
-            # An explicit None is the world owner removing the cap.
+            # An explicit None is the world owner asking for as much as the server allows.
             settings["daily_budget_usd"] = None
         else:
             try:
@@ -135,9 +176,13 @@ def normalize_settings(raw: Any) -> Dict[str, Any]:
 
 
 def get_settings(world) -> Dict[str, Any]:
-    """The world's LLM settings, with defaults filled in."""
+    """The world's LLM settings, with defaults filled in and the budget held to the server's maximum."""
     config = getattr(world, "world_config", None) or {}
-    return normalize_settings(config.get("llm"))
+    settings = normalize_settings(config.get("llm"))
+    most, budget = world_budget_max(), settings["daily_budget_usd"]
+    if most is not None:
+        settings["daily_budget_usd"] = most if budget is None else min(budget, most)
+    return settings
 
 
 def set_settings(world, settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -168,6 +213,55 @@ def _today() -> str:
 
 def _empty_day() -> Dict[str, Any]:
     return {"calls": 0, "cost_usd": 0.0, "by_feature": {}}
+
+
+# ---------------------------------------------------------------------------
+# The whole server's day
+# ---------------------------------------------------------------------------
+
+_server_lock = threading.Lock()
+_server_day: Dict[str, Any] = {"date": None, "spent": 0.0, "from_ledgers": False}
+
+
+def reset_server_day() -> None:
+    """Forget what the server spent today (tests)."""
+    with _server_lock:
+        _server_day.update(date=None, spent=0.0, from_ledgers=False)
+
+
+def _server_today() -> Dict[str, Any]:
+    if _server_day["date"] != _today():
+        _server_day.update(date=_today(), spent=0.0, from_ledgers=False)
+    return _server_day
+
+
+def _count_ledgers(db) -> None:
+    """Once a day and after a restart, start from what the worlds' ledgers say was spent already."""
+    from models.core_models import WorldStateDB
+
+    with _server_lock:
+        if _server_today()["from_ledgers"]:
+            return
+    rows = db.query(WorldStateDB.value).filter(WorldStateDB.key == USAGE_KEY).all()
+    spent = sum(float((value.get(_today()) or {}).get("cost_usd", 0.0)) for (value,) in rows if isinstance(value, dict))
+    with _server_lock:
+        day = _server_today()
+        if not day["from_ledgers"]:
+            day.update(spent=max(day["spent"], spent), from_ledgers=True)
+
+
+def server_spent_today() -> float:
+    with _server_lock:
+        return _server_today()["spent"]
+
+
+def server_has_room(worst_case_usd: float = 0.0) -> bool:
+    """May the server spend this much more today?"""
+    budget = server_daily_budget()
+    if budget is None:
+        return True
+    spent = server_spent_today()
+    return spent < budget if worst_case_usd <= 0 else spent + worst_case_usd <= budget
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +360,7 @@ def allowed(feature: str) -> bool:
     if _bot_request.get() and (scope is None or not scope.bots_allowed):
         return False
     if scope is None:
-        return True
+        return server_has_room()
     if not feature_enabled(scope.settings, feature):
         return False
     # Inside a seeded game day the budget's answer is taped, so a replay
@@ -278,7 +372,9 @@ def allowed(feature: str) -> bool:
 
 
 def within_budget() -> bool:
-    """Has the current world spent less than its daily budget? True outside a world scope."""
+    """Have the server, and the current world if there is one, spent less than their daily budgets?"""
+    if not server_has_room():
+        return False
     scope = _current.get()
     if scope is None:
         return True
@@ -295,10 +391,12 @@ def within_budget() -> bool:
 
 
 def _record_usage(response) -> None:
+    cost = float(getattr(response, "cost_usd", 0.0) or 0.0)
+    with _server_lock:
+        _server_today()["spent"] += cost
     scope = _current.get()
     if scope is None:
         return
-    cost = float(getattr(response, "cost_usd", 0.0) or 0.0)
     feature = scope.feature or "other"
     pending = scope.pending
     pending["calls"] += 1
@@ -322,15 +420,22 @@ def _guard_spend(worst_case_usd: float) -> None:
     day could start under the cap and finish over it. This runs just before
     the call is sent, with the most it could cost, and raises
     ``BudgetExceededError`` (the caller then uses its template) when that
-    could pass the cap. A refused call costs nothing.
+    could pass the cap. A refused call costs nothing. The server's own budget
+    is checked the same way, for calls outside a world too.
     """
+    worst_case_usd = max(0.0, float(worst_case_usd or 0.0))
+    if worst_case_usd and not server_has_room(worst_case_usd):
+        from llm_abstraction.provider import BudgetExceededError
+
+        logger.info("The server is at its daily LLM budget; using templates")
+        raise BudgetExceededError(f"A call costing up to ${worst_case_usd:.4f} would pass the server's daily budget")
     scope = _current.get()
     if scope is None:
         return
     budget = scope.budget
     if budget is None:
         return
-    if scope.spent_today + max(0.0, float(worst_case_usd or 0.0)) > budget:
+    if scope.spent_today + worst_case_usd > budget:
         from llm_abstraction.provider import BudgetExceededError
 
         if not scope.budget_hit:
@@ -488,6 +593,8 @@ def world_scope(db, world) -> Iterator[None]:
     scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent,
                    bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")))
     scope.held = _held(db, world, scope.settings)
+    if env_enabled():
+        _count_ledgers(db)
     token = _current.set(scope)
     try:
         yield
@@ -513,17 +620,7 @@ _legacy_usage: Dict[str, Dict[str, Any]] = {}
 
 def legacy_daily_budget() -> Optional[float]:
     """The legacy engine's daily cap in USD, or None for no cap."""
-    raw = os.getenv(LEGACY_BUDGET_ENV, "").strip().lower()
-    if raw in ("none", "off", "unlimited"):
-        return None
-    if not raw:
-        return DEFAULT_DAILY_BUDGET_USD
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning("Ignoring %s=%r; using $%.2f", LEGACY_BUDGET_ENV, raw, DEFAULT_DAILY_BUDGET_USD)
-        return DEFAULT_DAILY_BUDGET_USD
-    return value if value >= 0 else DEFAULT_DAILY_BUDGET_USD
+    return _env_budget(LEGACY_BUDGET_ENV, DEFAULT_DAILY_BUDGET_USD)
 
 
 def legacy_usage_today() -> Dict[str, Any]:
@@ -595,6 +692,9 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
     reached = budget is not None and (spent >= budget or stopped_short)
     held = _held(db, world, settings)
     status = provider_status()
+    if env_enabled():
+        _count_ledgers(db)
+    server_reached = not server_has_room()
     active = settings["mode"] != "off" and status["available"]
     return {
         "world_id": world.id,
@@ -602,7 +702,10 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
         "server_enabled": env_enabled(),
         "provider": status,
         # True when the world wants the LLM but will get templates instead.
-        "using_templates": not active or reached,
+        "using_templates": not active or reached or server_reached,
+        # The most one world may spend a day here, and whether the whole server is done for today.
+        "world_budget_max_usd": world_budget_max(),
+        "server_budget_reached": server_reached,
         "today": {
             "date": today,
             "calls": int(today_entry.get("calls", 0)),
