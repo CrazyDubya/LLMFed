@@ -654,17 +654,16 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
     return out
 
 
-def _award_view(
-    db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str],
-    votes_by_award: Optional[Dict[str, str]] = None,
-) -> Dict:
-    mine = None
-    if user_id:
-        if votes_by_award is not None:
-            mine = votes_by_award.get(award.id)
-        else:
-            v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
-            mine = v.nominee_id if v else None
+def _votes(db: Session, awards: List[SeasonAwardDB], user_id: Optional[str]) -> Dict[str, str]:
+    """award id -> who this user voted for."""
+    if not user_id or not awards:
+        return {}
+    return dict(db.query(SeasonAwardVoteDB.award_id, SeasonAwardVoteDB.nominee_id).filter(
+        SeasonAwardVoteDB.award_id.in_([a.id for a in awards]), SeasonAwardVoteDB.user_id == user_id).all())
+
+
+def _award_view(award: SeasonAwardDB, votes: Dict[str, str]) -> Dict:
+    mine = votes.get(award.id)
     shown_tally = award.tally if award.status == "awarded" else None
     return {
         "award_id": award.id, "category": award.category,
@@ -773,18 +772,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
         HallOfFameDB.inducted_date.desc()).all()
     hof_names = _names(db, [h.wrestler_id for h in hof])
     years = sorted(awarded_by_year.keys(), reverse=True)
-
-    votes_by_award: Dict[str, str] = {}
-    if user_id and awards:
-        award_ids = [a.id for a in awards]
-        votes_by_award = {
-            aid: nid for aid, nid in db.query(
-                SeasonAwardVoteDB.award_id, SeasonAwardVoteDB.nominee_id
-            ).filter(
-                SeasonAwardVoteDB.user_id == user_id,
-                SeasonAwardVoteDB.award_id.in_(award_ids),
-            ).all()
-        }
+    votes = _votes(db, awards, user_id)
 
     past_years: List[Dict] = []
     if years:
@@ -832,7 +820,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     return {
         "year": year, "current_year": current, "today": today,
         "calendar": _calendar(db, world, year, federation_id),
-        "awards": [_award_view(db, world, a, user_id, votes_by_award=votes_by_award) for a in awards],
+        "awards": [_award_view(a, votes) for a in awards],
         "challenges": challenges,
         "trophies": trophies,
         "hall_of_fame": [{"name": hof_names.get(h.wrestler_id, "Unknown"), "date": h.inducted_date,
