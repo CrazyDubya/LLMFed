@@ -22,7 +22,6 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import divisions
 from models.game_models import (
     CareerHighlightDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB, PlayerDB, WorldDB, WrestlerMemoryDB,
@@ -115,6 +114,8 @@ def _lineage(db: Session, title: ChampionshipDB, careers: list[_Career], start: 
 
     Only people in the title's division and inside its weight limit ever hold it.
     """
+    from game_service import divisions
+
     careers = [c for c in careers if divisions.fits_title(c.wrestler, title)]
     reigns: list[dict] = []
     holder: Optional[_Career] = None
