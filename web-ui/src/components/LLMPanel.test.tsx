@@ -105,10 +105,29 @@ it('blocks a negative budget', async () => {
   expect(screen.getByText('Enter an amount of 0 or more, or leave it empty.')).toBeDefined();
 });
 
+it('keeps to the most a world may spend on this server', async () => {
+  stubApi([report({ world_budget_max_usd: 1, settings: { mode: 'full', daily_budget_usd: 1, overrides: {} } })]);
+  render(<LLMPanel worldId="world-1" />);
+  const input = await screen.findByLabelText('Daily budget (USD)');
+  expect(screen.getByText(/A world here can spend up to \$1\.00 a day\./)).toBeDefined();
+  for (const value of ['1.5', '']) {
+    fireEvent.change(input, { target: { value } });
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Enter an amount from 0 to 1.00.')).toBeDefined();
+  }
+  fireEvent.change(input, { target: { value: '0.5' } });
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 it('shows an error when the settings cannot load', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ message: 'World not found' }, { status: 404 })));
   render(<LLMPanel worldId="world-1" />);
   expect((await screen.findByRole('alert')).textContent).toBe('Could not load LLM settings: World not found');
+});
+
+it('says when the whole server is done for the day', () => {
+  expect(llmStatusLine(report({ server_budget_reached: true, settings: { mode: 'full', daily_budget_usd: 1, overrides: {} } })))
+    .toBe('The server has spent its AI budget for today, so every world uses templates until midnight UTC.');
 });
 
 it('says why a world that wants the LLM is using templates', () => {
@@ -137,4 +156,17 @@ it('shows no price warning when every call was priced', async () => {
   render(<LLMPanel worldId="world-1" />);
   await screen.findByText('Off: this world uses templates.');
   expect(screen.queryByTestId('llm-price-unknown')).toBeNull();
+});
+
+it('says what is held for the big night, and saves a change to it', async () => {
+  const { puts } = stubApi([report(
+    { settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {}, big_nights: 'yours', big_night_share: 0.3 } },
+    { budget_usd: 1, held_usd: 0.3, big_night: { name: 'Clash', date: '2026-03-08' } },
+  )]);
+  render(<LLMPanel worldId="world-1" />);
+  expect(await screen.findByText('Holding $0.30 for Clash on 2026-03-08.')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Save 30% of the budget for'), { target: { value: 'all' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText(/today of/);
+  expect(puts).toEqual([{ mode: 'key_moments', daily_budget_usd: 1, big_nights: 'all' }]);
 });

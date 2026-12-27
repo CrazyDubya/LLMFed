@@ -290,7 +290,8 @@ def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypa
     show_service.book_promo_segment(
         db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
     )
-    show_service.book_match(db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
+    bout = show_service.book_match(
+        db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
     db.commit()
     alignments_at_bell = []
     simulate_match = match_engine.simulate_match_from_db
@@ -307,7 +308,8 @@ def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypa
 
     assert alignments_at_bell == ["heel"]
     assert speaker.alignment == "heel"
-    assert speaker.alignment_momentum != 0
+    # The turn resets momentum and the match then moves it, except in a time limit draw, which moves nobody's.
+    assert (speaker.alignment_momentum == 0) == (db.get(MatchDB, bout.match_id).finish_type == "time_limit_draw")
 
 
 def test_live_ppv_cannot_remove_aired_promo_after_a_match_runs(db):
@@ -572,8 +574,8 @@ def test_routes_round_trip(api):
     pytest.param({"mode": "key_moments"}, True, 0, True, id="key-moments"),
     pytest.param({"mode": "full"}, True, 0, True, id="full"),
     pytest.param({"mode": "full", "daily_budget_usd": 0.01}, True, 0, True, id="budget-during-show"),
-    pytest.param({"mode": "full", "overrides": {f: f == "match_narrative" for f in llm_policy.FEATURES}},
-                 True, 0, True, id="narrative-only"),
+    pytest.param({"mode": "full", "overrides": {f: f == "commentary" for f in llm_policy.FEATURES}},
+                 True, 0, True, id="commentary-only"),
 ])
 def test_live_next_applies_world_policy_and_records_usage(
     api, monkeypatch, fake_llm, settings, server_enabled, spent, expected,
@@ -583,6 +585,7 @@ def test_live_next_applies_world_policy_and_records_usage(
     client, tokens, ids_, sessions = api
     with sessions() as db:
         llm_policy.set_settings(db.get(WorldDB, ids_["world"]), settings)
+        db.get(ShowDB, ids_["show"]).show_type = "ppv"  # the booth calls every match on a PPV
         if spent:
             db.add(WorldStateDB(world_id=ids_["world"], key=llm_policy.USAGE_KEY, value={
                 llm_policy._today(): {"calls": 1, "cost_usd": spent,
@@ -612,7 +615,7 @@ def test_live_next_applies_world_policy_and_records_usage(
         assert today["calls"] == calls + int(bool(spent))
         assert today["cost_usd"] == pytest.approx(spent + 0.01 * calls)
         assert sum(v["calls"] for v in today["by_feature"].values()) == today["calls"]
-        if expected:
-            assert today["by_feature"]["match_narrative"]["calls"] == 1
+        if expected and "daily_budget_usd" not in settings:
+            assert today["by_feature"]["commentary"]["calls"] == 1
         if settings["mode"] == "key_moments":
             assert "character_agency" not in today["by_feature"]

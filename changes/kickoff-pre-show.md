@@ -1,0 +1,1 @@
+- **Kickoff pre-show**: up to two matches on a pay-per-view can be booked as a free kickoff; they open the card, stay out of the show's rating, and a good kickoff adds up to 5% to PPV buys.

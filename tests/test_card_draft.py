@@ -219,3 +219,21 @@ def test_a_rival_promoter_cannot_draft_or_book_your_show(sessions, client):
                       json={"segments": [{"kind": "match", "participant_ids": ["ace", "blaze"]}]})
     assert book.status_code in (403, 404)
     assert _segment_count(sessions) == 0
+
+
+def test_orders_reach_the_draft_and_the_result_can_be_booked(client):
+    api = client("u-p")
+    drafted = api.post("/game/shows/show/card-draft", json={
+        "must_use": ["gale"], "winners": ["flint"], "keep_apart": [["blaze", "cobra"]], "keep_off": ["ace"]})
+    assert drafted.status_code == 200, drafted.text
+    body = drafted.json()
+    matches = [s for s in body["segments"] if s["kind"] == "match"]
+    sides = [{p["id"] for p in m["participants"]} for m in matches]
+    assert body["missed_orders"] == []
+    assert any("gale" in s for s in sides) and not any("ace" in s for s in sides)
+    assert not any({"blaze", "cobra"} <= s for s in sides)
+    assert [m["planned_winner_id"] for m, s in zip(matches, sides) if "flint" in s] == ["flint"]
+    booking = [{"kind": "match", "participant_ids": [p["id"] for p in m["participants"]], "match_type": m["match_type"],
+                "planned_winner_id": m["planned_winner_id"], "is_title_match": m["is_title_match"],
+                "championship_id": m["championship_id"]} for m in matches]
+    assert api.post("/game/shows/show/card-draft/book", json={"segments": booking}).status_code == 200

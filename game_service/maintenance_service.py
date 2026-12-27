@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from core_engine import match_rules
+from game_service import lookups
 from models.db_models import NarrativeLogDB, EngineRequestDB
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ def archive_game_narrative_logs(
     if current_game_date is None:
         from models.game_models import WorldDB
 
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        world = lookups.by_id(db, WorldDB, world_id)
         if world is None:
             return 0
         current_game_date = getattr(world, "current_game_date", None)

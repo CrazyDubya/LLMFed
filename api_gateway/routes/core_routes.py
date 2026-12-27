@@ -454,8 +454,8 @@ async def health_check():
 
 
 @router.get("/metrics/performance", tags=["monitoring"], summary="Performance Metrics")
-async def get_performance_metrics(current_user: TokenData = Depends(get_current_user)):
-    """Get performance metrics for API endpoints.
+async def get_performance_metrics(current_user: TokenData = Depends(require_role("admin"))):
+    """Performance metrics by route, for admins.
 
     Distinct path from GET /metrics (metrics_routes.py's system-wide
     snapshot — LLM budget/circuit breaker/websocket stats) — the two
@@ -476,14 +476,13 @@ async def reset_performance_metrics(current_user: TokenData = Depends(require_ro
 
 
 @router.get("/api/tags", summary="List available LLM models from proxy", tags=["engine"])
-async def list_proxy_models(current_user: TokenData = Depends(get_current_user)):
+def list_proxy_models(current_user: TokenData = Depends(get_current_user)):
     """Fetch model IDs from the local LLM proxy."""
     base = os.getenv("OPENAI_API_BASE", "http://127.0.0.1:11434/v1")
     url = f"{base.rstrip('/')}/models"
     try:
         import httpx
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(url)
+        resp = httpx.get(url)
         resp.raise_for_status()
         return [m.get("id") for m in resp.json().get("data", [])]
     except Exception as e:

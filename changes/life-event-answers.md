@@ -1,0 +1,1 @@
+- **Answer a life event:** when a wrestler on your roster has a baby, loses someone or goes through a divorce, you hear about it and can offer two weeks off, paid help, money or privacy. What really helps depends on what happened: get it right and morale lifts and a hard time stops weighing on them. Say nothing about something serious for ten days and they notice.

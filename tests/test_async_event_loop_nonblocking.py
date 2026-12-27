@@ -312,6 +312,11 @@ async def test_metrics_and_llm_health_do_not_block_event_loop(
     client = isolated_env["client"]
     llm = LLMAbstraction(provider="ollama", api_base=delayed_http_stub)
     monkeypatch.setitem(app.dependency_overrides, get_llm_dependency, lambda: llm)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: TokenData(user_id=isolated_env["user_id"], username="nb_user", role="admin"),
+    )
 
     # Cold init via GET /metrics
     async def do_metrics():
