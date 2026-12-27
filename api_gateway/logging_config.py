@@ -137,11 +137,11 @@ class RequestLogger:
 
         self.logger.log(
             level,
-            f"Request completed: {request.method} {request.url.path} - {status_code} ({duration_ms:.2f}ms)",
+            f"Request completed: {request.method} {route_name(request)} - {status_code} ({duration_ms:.2f}ms)",
             extra={
                 "request_id": request_id,
                 "method": request.method,
-                "path": request.url.path,
+                "path": route_name(request),
                 "status_code": status_code,
                 "duration_ms": duration_ms
             }
@@ -156,11 +156,11 @@ class RequestLogger:
     ):
         """Log an error that occurred during request processing."""
         self.logger.error(
-            f"Request failed: {request.method} {request.url.path} - {type(error).__name__}: {str(error)}",
+            f"Request failed: {request.method} {route_name(request)} - {type(error).__name__}: {str(error)}",
             extra={
                 "request_id": request_id,
                 "method": request.method,
-                "path": request.url.path,
+                "path": route_name(request),
                 "error_type": type(error).__name__,
                 "duration_ms": duration_ms
             },
@@ -259,6 +259,19 @@ class PerformanceMonitor:
 performance_monitor = PerformanceMonitor()
 
 
+_NO_ROUTE = "(no such route)"
+
+
+def route_name(request: Request) -> str:
+    """The route a request matched, such as ``/game/worlds/{world_id}``.
+
+    Grouping by route gives one line for each page of the API instead of one for
+    every world, wrestler and card.
+    """
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or _NO_ROUTE
+
+
 async def logging_middleware(request: Request, call_next):
     """
     Middleware for logging all requests with performance tracking.
@@ -289,7 +302,7 @@ async def logging_middleware(request: Request, call_next):
         # Record metrics
         performance_monitor.record_request(
             request.method,
-            request.url.path,
+            route_name(request),
             duration_ms,
             response.status_code
         )
