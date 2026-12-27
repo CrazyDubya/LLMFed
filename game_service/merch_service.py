@@ -17,6 +17,7 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from game_service.ticker_query_helpers import get_federation_roster_contracts
 from models.game_models import (
     ChampionshipDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
@@ -83,7 +84,7 @@ def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = Fa
 
 
 def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
-    row = db.query(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month).first()
+    row = lookups.one(db, MerchSalesDB, federation_id=fed.id, wrestler_id=wrestler_id, month=month)
     if row is None:
         row = MerchSalesDB(world_id=fed.world_id, federation_id=fed.id, wrestler_id=wrestler_id, month=month,
                            revenue=0.0, cut=0.0, shows=0)

@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import (
     GameWrestlerDB, GameFederationDB, ContractDB, GimmickHistoryDB, MatchParticipantDB,
 )
@@ -22,17 +23,15 @@ def get_wrestler_federation(db: Session, wrestler_id: str):
     ).first()
     if not contract:
         return None
-    return db.query(GameFederationDB).filter(
-        GameFederationDB.id == contract.federation_id,
-    ).first()
+    return lookups.by_id(db, GameFederationDB, contract.federation_id)
 
 
 def get_active_wrestlers(db: Session, world_id: str):
     """Return all active wrestlers in the given world."""
-    return db.query(GameWrestlerDB).filter(
+    return lookups.rows(db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world_id,
         GameWrestlerDB.is_active,
-    ).all()
+    ))
 
 
 def get_npc_federations(db: Session, world_id: str):

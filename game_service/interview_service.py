@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import divisions, intent_service, promo_judge
+from game_service import divisions, intent_service, lookups, promo_judge
 from game_service.ticker_query_helpers import get_federation_roster, get_match_competitors
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
@@ -181,7 +181,7 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
 def _quality(db: Session, wrestler: GameWrestlerDB, content_score: float) -> float:
     from game_service.ticker_query_helpers import get_active_gimmick
     from models.game_models import WrestlerStatsDB
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     return promo_judge.combine(content_score, promo_judge.delivery_score(stats, get_active_gimmick(db, wrestler.id)))
 
 

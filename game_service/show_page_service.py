@@ -11,8 +11,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service.live_show_service import _segment_title
-from game_service.ticker_query_helpers import get_match_competitors, get_wrestler_names
+from game_service.live_show_service import _segment_title, competitors_by_match
+from game_service.ticker_query_helpers import get_wrestler_names
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB,
@@ -70,7 +70,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                 .order_by(ShowSegmentDB.position, ShowSegmentDB.id).all())
     matches = {m.id: m for m in db.query(MatchDB).filter(
         MatchDB.id.in_([s.match_id for s in segments if s.match_id])).all()} if segments else {}
-    parts = {mid: get_match_competitors(db, mid) for mid in matches}
+    parts = competitors_by_match(db, matches)
     people = {w.id: w for w in db.query(GameWrestlerDB).filter(
         GameWrestlerDB.id.in_({p.wrestler_id for ps in parts.values() for p in ps}))} if parts else {}
     names = {wid: w.name for wid, w in people.items()}

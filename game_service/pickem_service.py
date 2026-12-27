@@ -160,11 +160,10 @@ def settle_show(db: Session, show: ShowDB) -> int:
 
 def settle_world(db: Session, world_id: str) -> int:
     """Score open picks on any show in the world that has run or was called off."""
-    shows = db.query(ShowDB).join(PickemPickDB, PickemPickDB.show_id == ShowDB.id).filter(
-        PickemPickDB.world_id == world_id,
-        PickemPickDB.result.is_(None),
-        (ShowDB.is_completed.is_(True)) | (ShowDB.is_canceled.is_(True)),
-    ).distinct().all()
+    picked = db.query(PickemPickDB.show_id).filter(PickemPickDB.world_id == world_id, PickemPickDB.result.is_(None))
+    shows = db.query(ShowDB).filter(
+        ShowDB.id.in_(picked), (ShowDB.is_completed.is_(True)) | (ShowDB.is_canceled.is_(True)),
+    ).all()
     return sum(settle_show(db, show) for show in shows)
 
 

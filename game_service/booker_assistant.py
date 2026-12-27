@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from game_service import llm_policy
 from game_service.ticker_query_helpers import get_federation_roster
 from models.core_models import WorldDB, WorldStateDB
+from models.defaults import unless_none
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, ShowDB,
 )
@@ -126,7 +127,7 @@ def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
         lines.append(f"{t.name}: {holder}" + (f", {t.defenses} defenses" if t.current_holder_id else "") + ".")
 
     def score(w: GameWrestlerDB) -> float:
-        return (w.popularity or 0) + (w.draw_rating or 0) * 0.5 + min(w.win_streak or 0, 10) * 2 + (w.morale or 50) * 0.1
+        return (w.popularity or 0) + (w.draw_rating or 0) * 0.5 + min(w.win_streak or 0, 10) * 2 + unless_none(w.morale, 50) * 0.1
 
     ready = sorted([w for w in roster if w.id not in holders and not w.is_injured], key=score, reverse=True)[:5]
     contenders = [{"id": w.id, "name": w.name, "gender": w.gender, "popularity": w.popularity,
@@ -181,10 +182,10 @@ def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     if hurt:
         lines.append("Injured: " + ", ".join(
             f"{w.name}" + (f" (back {w.injury_return_date})" if w.injury_return_date else "") for w in hurt) + ".")
-    low = sorted([w for w in roster if (w.morale or 50) < 35], key=lambda w: w.morale or 0)[:5]
+    low = sorted([w for w in roster if unless_none(w.morale, 50) < 35], key=lambda w: w.morale or 0)[:5]
     if low:
         lines.append("Low morale: " + ", ".join(f"{w.name} ({w.morale})" for w in low) + ".")
-    worn = [w for w in roster if not w.is_injured and (w.condition or 100) < 50]
+    worn = [w for w in roster if not w.is_injured and unless_none(w.condition, 100) < 50]
     if worn:
         lines.append("Worn down: " + ", ".join(f"{w.name} (condition {w.condition})" for w in worn[:5]) + ".")
     if not lines:

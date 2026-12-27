@@ -1,0 +1,1 @@
+- **The server's own numbers are for its admins:** `/metrics`, `/metrics/performance` and `/health/llm` need an admin, and requests are measured and logged by route (`/game/worlds/{world_id}`) instead of by address. `/health` stays open for uptime checks.

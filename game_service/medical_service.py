@@ -50,11 +50,11 @@ def treat(db: Session, fed: GameFederationDB, office, game_date: str) -> List[Di
     if not days:
         return []
     tomorrow = _shift(game_date, 1)
-    injured = (db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id)
-               .filter(ContractDB.federation_id == fed.id, ContractDB.status == "active",
-                       GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(True),
+    signed = db.query(ContractDB.wrestler_id).filter(ContractDB.federation_id == fed.id, ContractDB.status == "active")
+    injured = (db.query(GameWrestlerDB)
+               .filter(GameWrestlerDB.id.in_(signed), GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(True),
                        GameWrestlerDB.injury_return_date.isnot(None))
-               .distinct().order_by(GameWrestlerDB.id).all())
+               .order_by(GameWrestlerDB.id).all())
     moved = []
     for w in injured:
         plan = (w.injury or {}).get("plan")

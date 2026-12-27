@@ -28,7 +28,7 @@ booked, with any audibles already called.
 from __future__ import annotations
 
 import copy
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -136,6 +136,17 @@ def _next_match(db: Session, show: ShowDB, state: dict):
     if match is None or match.is_completed:
         raise LiveShowError("The next match has already happened")
     return seg, match
+
+
+def competitors_by_match(db: Session, match_ids: Iterable[str]) -> dict[str, List[MatchParticipantDB]]:
+    """match id -> ``get_match_competitors``, for a whole card in one query."""
+    out: dict[str, List[MatchParticipantDB]] = {match_id: [] for match_id in match_ids}
+    if out:
+        for p in db.query(MatchParticipantDB).filter(
+            MatchParticipantDB.match_id.in_(out), MatchParticipantDB.role == "competitor",
+        ).order_by(MatchParticipantDB.id):
+            out[p.match_id].append(p)
+    return out
 
 
 def _name(db: Session, wrestler_id: Optional[str]) -> str:
@@ -314,10 +325,9 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     """The live night as anyone following it sees it. Planned finishes of unplayed matches stay hidden."""
     state = show.live_state or {}
     segments = sim.card_segments(db, show)
-    wrestler_ids = set()
+    casts = competitors_by_match(db, {s.match_id for s in segments if s.match_id})
+    wrestler_ids = {p.wrestler_id for cast in casts.values() for p in cast}
     for seg in segments:
-        if seg.match_id:
-            wrestler_ids |= {p.wrestler_id for p in get_match_competitors(db, seg.match_id)}
         if seg.promo_id:
             promo = db.get(PromoDB, seg.promo_id)
             if promo is not None:
@@ -347,7 +357,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         }
         if seg.match_id:
             row["entrants"] = [{"wrestler_id": p.wrestler_id, "name": names.get(p.wrestler_id, "Unknown")}
-                               for p in get_match_competitors(db, seg.match_id)]
+                               for p in casts.get(seg.match_id, [])]
         if ran and seg.match_id:
             match = db.get(MatchDB, seg.match_id)
             if match is not None and match.is_completed:

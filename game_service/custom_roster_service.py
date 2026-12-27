@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service import divisions, promo_judge, touring_title_service, weights
+from game_service import divisions, lookups, promo_judge, touring_title_service, weights
 from game_service.ticker_query_helpers import get_federation_roster
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
@@ -384,7 +384,7 @@ def export(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]
     for w in get_federation_roster(
         db, fed.id, world_id=world.id, order_by=(GameWrestlerDB.name, GameWrestlerDB.id),
     ):
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
         wrestlers.append({
             "name": w.name, "gender": divisions.gender_of(w), "alignment": w.alignment,
             "weight_class": w.weight_class, "age": w.age, "hometown": w.hometown, "gimmick": w.gimmick,
@@ -451,7 +451,7 @@ def _num(stats: Optional[Dict[str, Any]], key: str) -> int:
 
 
 def serialize_wrestler(db: Session, w: GameWrestlerDB) -> Dict[str, Any]:
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
     return {
         "id": w.id, "name": w.name, "gender": divisions.gender_of(w), "alignment": w.alignment,
         "weight_class": w.weight_class, "age": w.age, "hometown": w.hometown, "gimmick": w.gimmick,

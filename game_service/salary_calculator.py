@@ -24,6 +24,9 @@ import random
 from typing import Optional
 
 from sqlalchemy.orm import Session
+from models.defaults import unless_none
+
+from game_service import lookups
 
 logger = logging.getLogger(__name__)
 
@@ -99,25 +102,25 @@ def calculate_salary_from_db(
     """Convenience: look up wrestler stats from DB and compute salary."""
     from models.game_models import GameWrestlerDB, WrestlerStatsDB, GameFederationDB
 
-    wrestler = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return MIN_SALARY
 
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
     avg_ring = 50.0
     charisma = 50
     if stats:
         avg_ring = (
-            (stats.power or 50) +
-            (stats.speed or 50) +
-            (stats.technical or 50) +
-            (stats.psychology or 50)
+            unless_none(stats.power, 50) +
+            unless_none(stats.speed, 50) +
+            unless_none(stats.technical, 50) +
+            unless_none(stats.psychology, 50)
         ) / 4
-        charisma = stats.charisma or 50
+        charisma = unless_none(stats.charisma, 50)
 
     fed_budget = None
     if federation_id:
-        fed = db.query(GameFederationDB).filter(GameFederationDB.id == federation_id).first()
+        fed = lookups.by_id(db, GameFederationDB, federation_id)
         if fed:
             fed_budget = fed.budget
 
