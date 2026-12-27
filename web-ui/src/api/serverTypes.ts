@@ -246,6 +246,71 @@ export interface CardReorderRequest {
   segment_order: string[];
 }
 
+export interface CareerHubChampionship {
+  id: string;
+  name: string;
+  prestige?: number;
+  defenses?: number;
+}
+
+export interface CareerHubContract {
+  id: string;
+  status: string;
+  salary_weekly: number;
+  start_date: string;
+  end_date?: string | null;
+  is_exclusive?: boolean;
+}
+
+export interface CareerHubFederation {
+  id: string;
+  name: string;
+  short_name?: string | null;
+  prestige?: number;
+}
+
+export interface CareerHubPromoEvent {
+  id: number;
+  game_date: string;
+  description: string;
+}
+
+export interface CareerHubResponse {
+  wrestler_id: string;
+  federation?: CareerHubFederation | null;
+  contract?: CareerHubContract | null;
+  championships?: CareerHubChampionship[];
+  win_loss?: Record<string, number>;
+  active_storylines?: CareerHubStoryline[];
+  upcoming_shows?: CareerHubShow[];
+  recent_promos?: CareerHubPromoEvent[];
+}
+
+export interface CareerHubRival {
+  id: string;
+  name: string;
+}
+
+export interface CareerHubShow {
+  id: string;
+  name: string;
+  show_type?: string;
+  game_date: string;
+  venue?: string | null;
+  is_booked?: boolean;
+  match_id?: string | null;
+  opponents?: string[];
+}
+
+export interface CareerHubStoryline {
+  id: string;
+  name: string;
+  storyline_type?: string;
+  status?: string;
+  heat?: number;
+  rivals?: CareerHubRival[];
+}
+
 export interface CashIn {
   show_id: string;
   briefcase_id?: string | null;
@@ -524,6 +589,33 @@ export interface FeudStoryResponse {
 
 export interface ForSale {
   for_sale: boolean;
+}
+
+export interface FreeAgentResponse {
+  id: string;
+  world_id: string;
+  name: string;
+  real_name: string | null;
+  is_npc: boolean;
+  gimmick: string | null;
+  alignment: string;
+  popularity: number;
+  condition: number;
+  morale: number;
+  age: number;
+  experience_years: number;
+  weight_class: string;
+  gender?: string | null;
+  finisher_name: string | null;
+  finisher_type: string | null;
+  catchphrase: string | null;
+  is_active: boolean;
+  is_injured: boolean;
+  injury_return_date?: string | null;
+  injury?: Record<string, unknown> | null;
+  portrait?: Record<string, unknown> | null;
+  created_at: string;
+  asking_price: number;
 }
 
 export interface Further {
@@ -1012,6 +1104,16 @@ export interface PactOffer {
 export interface Pair {
   a: string;
   b: string;
+}
+
+export interface PasswordChange {
+  current_password: string;
+  new_password: string;
+}
+
+export interface PasswordReset {
+  code: string;
+  new_password: string;
 }
 
 export interface PersonaChoice {
