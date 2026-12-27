@@ -110,12 +110,19 @@ def _pick(pool: list[_Career], exclude: Optional[_Career]) -> Optional[_Career]:
 
 def _lineage(db: Session, title: ChampionshipDB, careers: list[_Career], start: int, today_year: int,
              world_start: str) -> list[dict]:
-    """Every reign of one title from ``start`` to today, the last one still running if it can."""
+    """Every reign of one title from ``start`` to today, the last one still running if it can.
+
+    Only people in the title's division and inside its weight limit ever hold it.
+    """
+    from game_service import divisions
+
+    careers = [c for c in careers if divisions.fits_title(c.wrestler, title)]
     reigns: list[dict] = []
     holder: Optional[_Career] = None
     for year in range(start, today_year):
         home = [c for c in careers if c.working_in(year) and c.federation_id == title.federation_id]
-        pool = home or [c for c in careers if c.working_in(year)]
+        # One person can't trade a title back and forth, so then somebody comes in from elsewhere.
+        pool = home if len(home) > 1 else [c for c in careers if c.working_in(year)]
         dates = sorted(_day_in(year) for _ in range(random.randint(1, 3)))
         for day in dates:
             if reigns and reigns[-1]["end"] is None and holder is not None and holder.retire_date \
