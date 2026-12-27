@@ -14,6 +14,8 @@ from typing import List, Optional, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
     ChampionshipDB, ChampionshipHistoryDB, MatchParticipantDB, MatchDB,
@@ -41,9 +43,7 @@ logger = logging.getLogger(__name__)
 
 def _get_wrestler_stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
     """Fetch a wrestler's stats row (returns None if missing)."""
-    return db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    return lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
 
 # -- Group 1: Aging, Physical Decline & Career Arc --------------------------
@@ -112,13 +112,13 @@ def calculate_retirement_pressure(wrestler: GameWrestlerDB) -> int:
     elif phase == "veteran":
         pressure += rp["veteran_phase"]
 
-    if (wrestler.morale or 50) < rp["low_morale_threshold"]:
+    if unless_none(wrestler.morale, 50) < rp["low_morale_threshold"]:
         pressure += rp["low_morale_bonus"]
 
     if wrestler.is_injured and (wrestler.age or 25) > rp["injured_age_threshold"]:
         pressure += rp["injured_bonus"]
 
-    if (wrestler.popularity or 50) < rp["low_pop_threshold"] and (wrestler.age or 25) > rp["low_pop_age_threshold"]:
+    if unless_none(wrestler.popularity, 50) < rp["low_pop_threshold"] and (wrestler.age or 25) > rp["low_pop_age_threshold"]:
         pressure += rp["low_pop_bonus"]
 
     if (wrestler.age or 25) > rp["old_age_threshold"]:
@@ -204,7 +204,7 @@ def update_public_perception(wrestler: GameWrestlerDB) -> str:
         perception = "beloved" if wrestler.alignment != "heel" else "controversial"
     elif pop < 15:
         perception = "forgotten"
-    elif legacy >= 60 or (pop >= 40 and (wrestler.morale or 50) >= 60):
+    elif legacy >= 60 or (pop >= 40 and unless_none(wrestler.morale, 50) >= 60):
         perception = "respected"
     else:
         perception = "neutral"
@@ -288,7 +288,7 @@ def check_debut_readiness(db: Session, wrestler: GameWrestlerDB) -> bool:
     if not stats:
         return False
 
-    avg_ring = sum(getattr(stats, a, 50) or 50 for a in LC.DEBUT_RING_STATS) / len(LC.DEBUT_RING_STATS)
+    avg_ring = sum(unless_none(getattr(stats, a, 50), 50) for a in LC.DEBUT_RING_STATS) / len(LC.DEBUT_RING_STATS)
     return avg_ring > LC.DEBUT_MIN_AVG_RING and (stats.psychology or 0) > LC.DEBUT_MIN_PSYCHOLOGY
 
 
@@ -311,7 +311,7 @@ def training_with_mentor(db: Session, wrestler_id: str, stat_name: str) -> int:
     if random.random() < LC.MENTOR_SELF_IMPROVE_CHANCE:
         mentor_stats = _get_wrestler_stats(db, mentorship.mentor_id)
         if mentor_stats and (mentor_stats.psychology or 0) < LC.MAX_STAT_CAP:
-            mentor_stats.psychology = min(LC.MAX_STAT_CAP, (mentor_stats.psychology or 50) + 1)
+            mentor_stats.psychology = min(LC.MAX_STAT_CAP, unless_none(mentor_stats.psychology, 50) + 1)
 
     return bonus
 
@@ -369,9 +369,7 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
         ChampionshipHistoryDB.wrestler_id == wrestler_id,
     ).count()
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     years = wrestler.experience_years or 0 if wrestler else 0
 
     participations = db.query(MatchParticipantDB).join(MatchDB).filter(
@@ -380,7 +378,7 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
         MatchDB.match_rating != None,
     ).all()
     avg_rating = (
-        sum(p.performance_rating or 3.0 for p in participations) / len(participations)
+        sum(unless_none(p.performance_rating, 3.0) for p in participations) / len(participations)
         if participations else 0
     )
 
@@ -461,7 +459,7 @@ def apply_nostalgia_pop(wrestler: GameWrestlerDB, game_date: str,
         return 0
 
     pop_bonus = min(LC.NOSTALGIA_MAX_BONUS, (days_absent // LC.NOSTALGIA_DAYS_PER_UNIT) * LC.NOSTALGIA_PER_UNIT)
-    wrestler.popularity = min(LC.MAX_STAT_CAP, (wrestler.popularity or 50) + pop_bonus)
+    wrestler.popularity = min(LC.MAX_STAT_CAP, unless_none(wrestler.popularity, 50) + pop_bonus)
     return pop_bonus
 
 

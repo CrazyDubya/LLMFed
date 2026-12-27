@@ -1,0 +1,1 @@
+- **A game week takes about half the time.** Booking, backstage requests, goals, contracts and rival promotions share what they read during a day. `tests/test_speed_budget.py` now allows 310 statements a day, down from 420. The same seed still gives the same world.
