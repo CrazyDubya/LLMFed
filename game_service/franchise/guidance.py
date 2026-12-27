@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from game_service.franchise.deciding import DEFAULT_WEIGHT, FACTORS, MAX_WEIGHT
 from models.franchise_models import FranchiseGuidanceDB
 from models.game_models import GameFederationDB, GameWrestlerDB
@@ -143,7 +144,7 @@ def merged(stored: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def row(db: Session, federation_id: str) -> Optional[FranchiseGuidanceDB]:
-    return db.query(FranchiseGuidanceDB).filter(FranchiseGuidanceDB.federation_id == federation_id).first()
+    return lookups.one(db, FranchiseGuidanceDB, federation_id=federation_id)
 
 
 def get_or_create(db: Session, fed: GameFederationDB) -> FranchiseGuidanceDB:

@@ -11,6 +11,7 @@ from typing import cast
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, ChampionshipDB, MatchParticipantDB,
     MatchDB, ShowDB, ShowSegmentDB, WrestlerPushDB,
@@ -19,7 +20,7 @@ from models.game_models import (
 from game_service.lifecycle_constants import (
     GOAL_COMPLETE_MORALE_BONUS, GOAL_COMPLETE_SATISFACTION_BONUS,
     GOAL_FRUSTRATION_PER_WEEK, GOAL_FRUSTRATION_MORALE_THRESHOLD,
-    GOAL_FRUSTRATION_MORALE_PENALTY, GOAL_FRUSTRATION_ALIGNMENT_THRESHOLD,
+    GOAL_FRUSTRATION_MORALE_PENALTY, STANDING_GRIEVANCE_MORALE_FLOOR, GOAL_FRUSTRATION_ALIGNMENT_THRESHOLD,
     GOAL_FRUSTRATION_ALIGNMENT_SHIFT,
     GLASS_CEILING_WEEKS, GLASS_CEILING_FRUSTRATION_BONUS, TITLE_GOAL_TYPES,
     LOW_SATISFACTION_THRESHOLD, LOW_SATISFACTION_MORALE_PENALTY,
@@ -113,6 +114,12 @@ def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str,
             existing_goals.append(goal)
 
 
+def worn_down(morale: int | None, amount: int) -> int:
+    """Morale after a week of something that just stays wrong. It never takes anyone below the floor."""
+    now = unless_none(morale, 50)
+    return min(now, max(STANDING_GRIEVANCE_MORALE_FLOOR, now - amount))
+
+
 def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                    active_goals: list[WrestlerGoalDB] | None = None,
                    pushes: list[WrestlerPushDB] | None = None,
@@ -147,8 +154,8 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             goal.progress = 100
             completed.append(goal.goal_type)
 
-            wrestler.morale = min(100, (wrestler.morale or 50) + GOAL_COMPLETE_MORALE_BONUS)
-            wrestler.satisfaction = min(100, (wrestler.satisfaction or 50) + GOAL_COMPLETE_SATISFACTION_BONUS)
+            wrestler.morale = min(100, unless_none(wrestler.morale, 50) + GOAL_COMPLETE_MORALE_BONUS)
+            wrestler.satisfaction = min(100, unless_none(wrestler.satisfaction, 50) + GOAL_COMPLETE_SATISFACTION_BONUS)
 
             db.add(WrestlerHistoryDB(
                 wrestler_id=wrestler.id,
@@ -163,7 +170,7 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             goal.frustration = min(100, (goal.frustration or 0) + GOAL_FRUSTRATION_PER_WEEK)
 
             if goal.frustration > GOAL_FRUSTRATION_MORALE_THRESHOLD:
-                wrestler.morale = max(0, (wrestler.morale or 50) - GOAL_FRUSTRATION_MORALE_PENALTY)
+                wrestler.morale = worn_down(wrestler.morale, GOAL_FRUSTRATION_MORALE_PENALTY)
                 # Frustrated faces drift heel
                 if wrestler.alignment == "face" and goal.frustration > GOAL_FRUSTRATION_ALIGNMENT_THRESHOLD:
                     wrestler.alignment_momentum = (wrestler.alignment_momentum or 0) + GOAL_FRUSTRATION_ALIGNMENT_SHIFT
@@ -175,11 +182,11 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             g.frustration = min(100, (g.frustration or 0) + GLASS_CEILING_FRUSTRATION_BONUS)
 
     # Satisfaction influences morale
-    sat = wrestler.satisfaction or 50
+    sat = unless_none(wrestler.satisfaction, 50)
     if sat < LOW_SATISFACTION_THRESHOLD:
-        wrestler.morale = max(0, (wrestler.morale or 50) - LOW_SATISFACTION_MORALE_PENALTY)
+        wrestler.morale = worn_down(wrestler.morale, LOW_SATISFACTION_MORALE_PENALTY)
     elif sat > HIGH_SATISFACTION_THRESHOLD:
-        wrestler.morale = min(100, (wrestler.morale or 50) + HIGH_SATISFACTION_MORALE_BONUS)
+        wrestler.morale = min(100, unless_none(wrestler.morale, 50) + HIGH_SATISFACTION_MORALE_BONUS)
 
     return completed
 

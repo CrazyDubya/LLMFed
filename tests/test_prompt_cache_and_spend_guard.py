@@ -198,11 +198,62 @@ def test_call_that_fits_goes_ahead(db, world, monkeypatch, fake_llm):
 
 def test_no_cap_means_no_guard(db, world, monkeypatch, fake_llm):
     _llm_on(monkeypatch, fake_llm, 5.0)
+    monkeypatch.setenv(llm_policy.WORLD_MAX_ENV, "none")
+    monkeypatch.setenv(llm_policy.SERVER_BUDGET_ENV, "none")
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": None})
     db.commit()
     with llm_policy.world_scope(db, world):
         llm_provider.get_llm().generate("big")
     assert len(fake_llm.calls) == 1
+
+
+def _generate(times=1):
+    for _ in range(times):
+        llm_provider.get_llm().generate("words")
+
+
+def test_the_whole_server_stops_at_its_own_budget(db, world, monkeypatch, fake_llm):
+    _llm_on(monkeypatch, fake_llm, 0.4)
+    monkeypatch.setenv(llm_policy.SERVER_BUDGET_ENV, "1.0")
+    other = create_world(db, "Next door")
+    for w in (world, other):
+        llm_policy.set_settings(w, {"mode": "full", "daily_budget_usd": 1.0, "big_nights": "none"})
+    db.commit()
+    with llm_policy.world_scope(db, world):
+        _generate()
+    _generate()  # outside any world counts too
+    with llm_policy.world_scope(db, other):
+        assert llm_policy.allowed("promo")  # $0.20 left, so it may ask
+        with pytest.raises(BudgetExceededError, match="server's daily budget"):
+            _generate()
+    with pytest.raises(BudgetExceededError):
+        _generate()
+    assert len(fake_llm.calls) == 2 and llm_policy.server_spent_today() == pytest.approx(0.8)
+
+    monkeypatch.setenv(llm_policy.SERVER_BUDGET_ENV, "0.8")
+    assert not llm_policy.allowed("promo")
+    with llm_policy.world_scope(db, other):
+        assert not llm_policy.allowed("promo")
+    report = llm_policy.usage_report(db, other)
+    assert report["server_budget_reached"] and report["using_templates"] and not report["today"]["budget_reached"]
+
+
+def test_a_restart_picks_the_days_spending_up_from_the_worlds(db, world, monkeypatch, fake_llm):
+    _llm_on(monkeypatch, fake_llm, 0.4)
+    llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 1.0, "big_nights": "none"})
+    with llm_policy.world_scope(db, world):
+        _generate(2)
+    db.commit()
+    llm_policy.reset_server_day()
+    assert llm_policy.server_spent_today() == 0
+    with llm_policy.world_scope(db, create_world(db, "Next door")):
+        assert llm_policy.server_spent_today() == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize(("raw", "budget"), [("", 5.0), ("2", 2.0), ("0", 0.0), ("none", None), ("-1", 5.0), ("nan", 5.0), ("x", 5.0)])
+def test_reading_the_servers_budget(monkeypatch, raw, budget):
+    monkeypatch.setenv(llm_policy.SERVER_BUDGET_ENV, raw)
+    assert llm_policy.server_daily_budget() == budget
 
 
 def test_game_never_passes_the_cap_and_falls_back(db, world, monkeypatch, fake_llm):

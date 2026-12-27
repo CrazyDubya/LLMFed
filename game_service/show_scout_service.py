@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng, world_notes
+from game_service import lookups, rng, world_notes
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB,
     WrestlerStatsDB,
@@ -142,7 +142,7 @@ def _come_home(db: Session, world: WorldDB, federation_id: str, trip: dict, show
     if show is None or not show.is_completed or who is None:
         private(f"{trip['who']} went to scout {trip['show']}, but there was no show to see.", federation_ids=[federation_id])
         return {**trip, "status": "nothing", "lines": [], "names": []}
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=who.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=who.id)
     label = f"show-scout:{stable_key(federation_id)}:{stable_key(show.id)}"
     with rng.seeded(rng.world_seed(world), label, world.id):
         spotted = random.randint(1, 100) <= _spot_chance(who)
