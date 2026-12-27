@@ -1,7 +1,7 @@
 """Drop empty legacy v1 tables if present.
 
 Revision ID: f8c4a1d2e9b3
-Revises: c4e8a1d7b530
+Revises: d7b2f4a9c613
 """
 
 from alembic import context, op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "f8c4a1d2e9b3"
-down_revision = "c4e8a1d7b530"
+down_revision = "d7b2f4a9c613"
 branch_labels = None
 depends_on = None
 
