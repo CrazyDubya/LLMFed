@@ -7,6 +7,7 @@ import type { WorldEvent } from './useWorldSocket';
 interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean; portrait?: Portrait;
+  asking_price?: number;
 }
 
 type PromoterChampionship = Championship & { holderName: string | null };
@@ -80,6 +81,8 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [championships, setChampionships] = useState<PromoterChampionship[]>([]);
   const [news, setNews] = useState<WorldNewsArticle[] | 'error' | null>(null);
   const [worldData, setWorldData] = useState<World | null>(null);
+  // The date is known before the rest has loaded, so panels that follow it can load once instead of twice.
+  const [openedOn, setOpenedOn] = useState<{ scope: Scope; date?: string } | null>(null);
   const [storylines, setStorylines] = useState<any[]>([]);
   const [stables, setStables] = useState<any[]>([]);
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
@@ -160,6 +163,13 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     const { worldId, federationId } = refresh.scope;
     if (!worldId || !federationId) return false;
     try {
+      const opened = (date?: string) => {
+        if (refresh.active) setOpenedOn(previous => previous?.scope === refresh.scope ? previous : { scope: refresh.scope, date });
+      };
+      const worldRequest = api.getWorld(worldId).then(
+        world => { opened(world.current_game_date); return world; },
+        err => { opened(); throw err; },
+      );
       const requests = [
         api.getFederation(federationId),
         api.getRoster(federationId),
@@ -167,7 +177,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         api.getShows(federationId, 20, 'booking'),
         api.getChampionships(federationId),
         api.getNews(worldId).catch(() => 'error' as const),
-        api.getWorld(worldId),
+        worldRequest,
         api.listStorylines(worldId, undefined, federationId),
         api.listStables(worldId, federationId).catch(() => []),
         api.listManagerBonds(worldId, federationId).catch(() => []),
@@ -360,7 +370,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       submit: () => api.submitAction(worldId, 'sign_wrestler', {
         wrestler_id: wrestlerId,
         federation_id: federationId,
-        salary_weekly: 2000,
       }),
     });
   }, [worldId, federationId, runDayAction]);
@@ -421,6 +430,9 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     championships,
     news,
     worldData,
+    // False until the first read of the world is back, whatever it said.
+    dayRead: worldData !== null || openedOn?.scope === scope,
+    today: worldData?.current_game_date ?? (openedOn?.scope === scope ? openedOn.date : undefined),
     storylines,
     stables,
     managerBonds,

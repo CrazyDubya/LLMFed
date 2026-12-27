@@ -1012,7 +1012,10 @@ class TestSnapshotRestoreOptimizations:
             commentary={"source": "template", "lines": [{"spot_index": 0, "line": "What a throw!"}]},
         )
         db_session.add(match)
-        world_with_data.world_config = {"featured_wrestler": wrestler.id}
+        db_session.flush()
+        wrestler_id = wrestler.id
+        match_id = match.id
+        world_with_data.world_config = {"featured_wrestler": wrestler_id}
         db_session.commit()
 
         snapshot = create_snapshot(db_session, world_with_data.id)
@@ -1036,9 +1039,9 @@ class TestSnapshotRestoreOptimizations:
 
         db_session.expire_all()
         restored_match = db_session.query(MatchDB).filter_by(world_id=world_with_data.id).one()
-        assert restored_match.id == match.id
-        assert restored_match.winner_id == wrestler.id
-        assert restored_match.simulation_log == [{"actor_id": wrestler.id, "move": "Suplex"}]
+        assert restored_match.id == match_id
+        assert restored_match.winner_id == wrestler_id
+        assert restored_match.simulation_log == [{"actor_id": wrestler_id, "move": "Suplex"}]
         assert restored_match.commentary == {
             "source": "template",
             "lines": [{"spot_index": 0, "line": "What a throw!"}],
@@ -1140,9 +1143,17 @@ class TestSnapshotRestoreOptimizations:
         assert restored["tag_team"].crowd_heat == 50
 
 
+def test_a_checkpoint_holds_the_same_json_whatever_the_batch(db_session, world_with_data):
+    from game_service import snapshot_service
+    from models.game_models import GameWrestlerDB
 
-
-
-
-
-
+    world_id = world_with_data.id
+    db_session.add_all([GameWrestlerDB(world_id=world_id, name=f"Extra {i} \u00e9") for i in range(5)])
+    db_session.flush()  # rows still unsaved are part of the checkpoint too
+    state = json.loads(gzip.decompress(create_snapshot(db_session, world_id)["data"]))
+    for model in snapshot_service._model_classes_by_table().values():
+        if model.__tablename__ == "worlds":
+            continue
+        rows = db_session.query(model).filter(snapshot_service._world_scope(model.__table__, world_id)).all()
+        plain = json.loads(json.dumps([snapshot_service._serialize_row(row) for row in rows], default=str))
+        assert state["tables"][model.__tablename__] == plain, model.__tablename__

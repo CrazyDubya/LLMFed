@@ -27,6 +27,9 @@ export function llmStatusLine(report: LLMUsageReport): string {
   if (!report.provider.available) {
     return 'No LLM provider is reachable right now, so this world uses templates.';
   }
+  if (report.server_budget_reached) {
+    return 'The server has spent its AI budget for today, so every world uses templates until midnight UTC.';
+  }
   if (report.today.budget_reached) {
     return "Today's budget is spent, so this world uses templates until midnight UTC.";
   }
