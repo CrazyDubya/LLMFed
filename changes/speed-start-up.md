@@ -1,0 +1,1 @@
+- **AI calls reuse their connection, and the server starts sooner.** Each AI provider's client is made once instead of for every call. The container image no longer installs a compiler nothing needs, and its Python is compiled when it is built.

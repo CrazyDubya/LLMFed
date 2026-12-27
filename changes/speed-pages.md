@@ -1,0 +1,1 @@
+- **Rankings, records and other history pages open quickly in an old world.** They read the columns they show, in one pass, instead of loading whole matches one at a time. The pages' contents are the same. Three requests that held up everyone else while they waited (a world's list of shows, the AI model list and the AI health check) now run beside the others.

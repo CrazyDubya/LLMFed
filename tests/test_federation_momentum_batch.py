@@ -42,7 +42,7 @@ def test_momentum_select_budget(db, count):
         update_federation_momentum(db, SimpleNamespace(id='world'), [], None, '2026-01-01')
     finally:
         event.remove(db.bind, 'before_cursor_execute', record)
-    assert len(selects) == 4
+    assert len(selects) == (4 if count else 3)  # with nobody signed there is nobody to read
 
 
 def test_momentum_show_order_and_roster_semantics(db):
