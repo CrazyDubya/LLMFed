@@ -6,6 +6,8 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from agent_service import json_text
+
 logger = logging.getLogger(__name__)
 
 # Use aiosqlite for async sqlite
@@ -69,6 +71,7 @@ engine = create_async_engine(
     DATABASE_URL,
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     connect_args=dict(SQLITE_CONNECT_ARGS) if "sqlite" in DATABASE_URL else {},
+    json_deserializer=json_text.read,
 )
 
 if DATABASE_URL.startswith("sqlite"):
@@ -98,6 +101,7 @@ sync_engine = create_engine(
     SYNC_DATABASE_URL,
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     connect_args=_sync_connect_args,
+    json_deserializer=json_text.read,
 )
 if SYNC_DATABASE_URL.startswith("sqlite"):
     queue_sqlite_writers(sync_engine)
@@ -160,6 +164,9 @@ def _initialize_tables(conn: Connection) -> None:
             for name, sql_type in (("source_contract_id", "VARCHAR"), ("buyout_fee", "FLOAT"), ("outcome", "TEXT")):
                 if name not in offer_columns:
                     conn.exec_driver_sql(f"ALTER TABLE talent_offers ADD COLUMN {name} {sql_type}")
+            for table, column in (("show_segments", "match_id"), ("matches", "championship_id"),
+                                  ("matches", "referee_id")):
+                conn.exec_driver_sql(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})")
 
 
 async def init_db():
