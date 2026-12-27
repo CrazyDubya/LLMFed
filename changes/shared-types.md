@@ -1,0 +1,1 @@
+- **Server and web app agree on their data:** the web app now carries a copy of the server's own data types, written by a script. If a field is renamed or removed on the server, the build names it instead of the page showing a blank.

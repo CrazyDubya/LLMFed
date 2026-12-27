@@ -1,6 +1,6 @@
 """Post-match interviews on a promoter's own show: what can be cut, an AI draft, and the interview itself."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -10,7 +10,8 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import interview_service, llm_policy
-from models.game_models import GameNarrativeLogDB, GameWrestlerDB, ShowDB, WorldDB
+from game_service.live_show_service import narrative_logger
+from models.game_models import GameWrestlerDB, ShowDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-interviews"])
 
@@ -32,16 +33,6 @@ def _show(db: Session, user: TokenData, show_id: str) -> tuple[WorldDB, ShowDB]:
         raise HTTPException(status_code=404, detail="Show not found")
     require_world_write_access(db, user, show.world_id, show.federation_id)
     return db.get(WorldDB, show.world_id), show
-
-
-def _logger(db: Session, world: WorldDB) -> Callable:
-    def log_event(event_type: str, description: str, involved: list = None, importance: int = 5):
-        db.add(GameNarrativeLogDB(
-            world_id=world.id, game_date=world.current_game_date, tick=world.current_tick,
-            event_type=event_type, description=description, involved_entities=involved or [],
-            importance=importance,
-        ))
-    return log_event
 
 
 def _view(db: Session, world: WorldDB, show: ShowDB) -> Dict[str, Any]:
@@ -91,7 +82,7 @@ def api_interview_cut(show_id: str, data: InterviewCut, current_user: TokenData 
         with llm_policy.world_scope(db, world):
             interview = interview_service.cut(
                 db, world, show, match_id=data.match_id, wrestler_id=data.wrestler_id, content=data.content,
-                call=data.call, target_wrestler_id=data.target_wrestler_id, log_event=_logger(db, world),
+                call=data.call, target_wrestler_id=data.target_wrestler_id, log_event=narrative_logger(db, world),
             )
     except ValueError as e:
         db.rollback()

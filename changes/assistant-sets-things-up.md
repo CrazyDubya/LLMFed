@@ -1,0 +1,1 @@
+- **Your assistant sets things up:** ask about a contract, an unhappy wrestler or a feud and the booker's assistant now prepares the offer, the talk or the feud plan, with its reasons and a button to confirm. Nothing happens until you press it, and drafts from an earlier day can't be confirmed any more.

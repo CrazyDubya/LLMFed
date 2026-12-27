@@ -1,0 +1,1 @@
+- **Festival week.** In the first full week of May every promotion runs in one region and splits the same crowd. Take your shows there, set up a booth, and try for the show of the festival.

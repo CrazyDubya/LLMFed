@@ -1,0 +1,1 @@
+- **Booms and slumps**: new worlds ride a slow, seeded business cycle that moves attendance and TV money up to 12% either way; the business office says whether the business is booming, steady or in a slump.

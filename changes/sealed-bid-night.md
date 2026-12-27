@@ -1,0 +1,1 @@
+- **Sealed-bid night.** In a league, a star whose contract runs out goes on the block for a week. Every promotion hands in one secret bid, and one night settles it. The host can switch it off with the other league rules.

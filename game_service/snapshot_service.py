@@ -6,6 +6,7 @@ blob, stores it as a SnapshotDB row, and can restore from it.
 """
 
 import gzip
+import io
 import json
 import logging
 import threading
@@ -13,9 +14,10 @@ import uuid
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import groupby
 from typing import Dict, Any, Iterable, List, Literal, Optional
 
-from sqlalchemy import inspect, select
+from sqlalchemy import DateTime, insert, inspect, select
 from sqlalchemy.orm import Session, defer
 
 from game_service import rng
@@ -84,10 +86,52 @@ def _serialize_row(row) -> Dict[str, Any]:
     return data
 
 
-def _serialize_table(db: Session, model_cls, world_id: str) -> List[Dict[str, Any]]:
-    """Serialize all rows for a world from a given model."""
-    rows = db.query(model_cls).filter(_world_scope(model_cls.__table__, world_id)).all()
-    return [_serialize_row(r) for r in rows]
+class _Blob:
+    """A gzip file made a piece at a time, so a big world is never held whole as text."""
+
+    def __init__(self) -> None:
+        self._out = io.BytesIO()
+        # Level 7 packs a world within 4% of level 9's size in under half the time.
+        self._zip = gzip.GzipFile(fileobj=self._out, mode="wb", compresslevel=7)
+        self.raw_bytes = 0
+
+    def write(self, text: str) -> None:
+        self.raw_bytes += self._zip.write(text.encode("utf-8"))
+
+    def done(self) -> bytes:
+        self._zip.close()
+        return self._out.getvalue()
+
+
+def _write_table(
+    db: Session,
+    model_cls,
+    world_id: str,
+    blob: _Blob,
+    collect: Optional[List[Dict[str, Any]]] = None,
+) -> int:
+    """Write a world's rows of one table as a JSON list, a batch at a time. Returns how many there were."""
+    columns = list(inspect(model_cls).columns)
+    keys = [col.key for col in columns]
+    dates = [i for i, col in enumerate(columns) if isinstance(col.type, DateTime)]
+    found = db.execute(select(*columns).where(_world_scope(model_cls.__table__, world_id)),
+                       execution_options={"yield_per": 2000})
+    count = 0
+    blob.write("[")
+    for batch in found.partitions():
+        rows = []
+        for values in batch:
+            row = dict(zip(keys, values))
+            for i in dates:
+                if values[i] is not None:
+                    row[keys[i]] = values[i].isoformat()
+            rows.append(row)
+        if collect is not None:
+            collect.extend(rows)
+        blob.write((", " if count else "") + json.dumps(rows, default=str)[1:-1])
+        count += len(rows)
+    blob.write("]")
+    return count
 
 
 def _world_scope(table, world_id: str):
@@ -119,6 +163,9 @@ WRESTLER_INDEX_FIELDS = (
     "is_active",
     "finisher_name",
     "alignment",
+    "popularity",
+    "weight_kg",
+    "height_cm",
     "signature_moves",
     "personality_traits",
 )
@@ -170,16 +217,19 @@ def create_snapshot(
         if world is None:
             raise ValueError(f"World '{world_id}' not found")
 
-        # Collect all related data
-        tables_to_serialize = [cls for cls in _model_classes_by_table().values() if cls is not WorldDB]
-
-        state = {
-            "world": _serialize_row(world),
-            "tables": {},
-        }
-        for model_cls in tables_to_serialize:
+        db.flush()  # the rows are read straight from the database
+        blob, table_counts = _Blob(), {}
+        index_tables: Dict[str, List[Dict[str, Any]]] = {"game_wrestlers": [], "wrestler_stats": []}
+        blob.write(f'{{"world": {json.dumps(_serialize_row(world), default=str)}, "tables": {{')
+        for model_cls in _model_classes_by_table().values():
+            if model_cls is WorldDB:
+                continue
             table_name = model_cls.__tablename__
-            state["tables"][table_name] = _serialize_table(db, model_cls, world_id)
+            blob.write(f'{", " if table_counts else ""}"{table_name}": ')
+            table_counts[table_name] = _write_table(
+                db, model_cls, world_id, blob, collect=index_tables.get(table_name),
+            )
+        blob.write("}}")
 
         # Metadata
         snapshot_id = str(uuid.uuid4())
@@ -193,22 +243,17 @@ def create_snapshot(
             "description": description,
             "snapshot_type": snapshot_type,
             "created_at": _utc_now().isoformat(),
-            "table_counts": {
-                name: len(rows) for name, rows in state["tables"].items()
-            },
+            "table_counts": table_counts,
         }
 
-    wrestler_index = build_wrestler_index(state["tables"])
-
-    # Compress
-    raw_json = json.dumps(state, default=str).encode("utf-8")
-    compressed = gzip.compress(raw_json)
+    wrestler_index = build_wrestler_index(index_tables)
+    compressed = blob.done()
 
     logger.info(
         "Snapshot created: %s (%d bytes compressed from %d)",
         snapshot_id,
         len(compressed),
-        len(raw_json),
+        blob.raw_bytes,
     )
 
     return {
@@ -216,7 +261,7 @@ def create_snapshot(
         "wrestler_index": wrestler_index,
         "data": compressed,
         "size_bytes": len(compressed),
-        "uncompressed_bytes": len(raw_json),
+        "uncompressed_bytes": blob.raw_bytes,
     }
 
 
@@ -349,9 +394,14 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # Bot seats are seats, like players: the live world's, not a checkpoint's.
         # Alerts are a person's inbox, not world state: a rewind or a branch doesn't copy them.
         # Dream matches are the same: a person's exhibitions, never canon (game_service.dream_match_service).
-        if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
+        # So are the lists of what a person follows (game_service.follow_service, subject_follow_service).
+        # A chat channel's address is a password for it (game_service.chat_channel_service).
+        # A ghost is what a rewind threw away, so a rewind has to leave it (game_service.ghost_service).
+        # A long run is its own copy of history, played from the world but never part of it (game_service.eras).
+        if table.name in {"era_runs", "era_pages", "era_moments",
+                          "players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
                           "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs",
-                          "dream_matches"}:
+                          "dream_matches", "wrestler_follows", "subject_follows", "ghost_runs", "chat_channels"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):
@@ -396,8 +446,7 @@ def restore_snapshot(
         raise ValueError("A seed can only be given for an alternate branch")
     from sqlalchemy import String as StringType, DateTime as DateTimeType
 
-    raw = gzip.decompress(snapshot_data)
-    state = json.loads(raw)
+    state = json.loads(gzip.decompress(snapshot_data))
 
     world_data = dict(state["world"])
     old_world_id = world_data.get("id")
@@ -476,11 +525,12 @@ def restore_snapshot(
         # Rewinding a world in place keeps its current host.
         world_data.pop("host_user_id", None)
     player_links: List[tuple] = []
+    follows: List[Dict[str, Any]] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)
+        follows = _detach_follows(db, new_world_id)
         _delete_existing_world_data(db, new_world_id, model_by_table)
-        if preserve_ids:
-            _expunge_deleted_rows(db, model_by_table, set(id_map.values()))
+        _expunge_deleted_rows(db, model_by_table, new_world_id, set(id_map.values()) if preserve_ids else set())
     _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
     db.flush()
 
@@ -494,6 +544,7 @@ def restore_snapshot(
             for col in model_cls.__table__.columns
             if any(fk.column.table.name in world_scoped_tables for fk in col.foreign_keys)
         ]
+        made = []
         for orig_row in rows:
             if create_new_world and world_fk_cols:
                 skip_row = False
@@ -530,11 +581,14 @@ def restore_snapshot(
                     row["wrestler1_id"], row["wrestler2_id"] = w2, w1
             if not pk_is_string:
                 row.pop("id", None)  # let autoincrement assign
-            _insert_row(db, model_cls, row, DateTimeType)
-        db.flush()
+            made.append(row)
+        if made:
+            _insert_rows(db, model_cls, made, DateTimeType)
 
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
+    if follows:
+        _reattach_follows(db, follows, new_world_id, tables, id_map)
 
     if create_new_world:
         lineage = _branch_lineage(state["world"], tables, id_map, snapshot_id)
@@ -558,6 +612,7 @@ def restore_snapshot(
                 "player_type": created_player.player_type,
                 "federation_id": created_player.federation_id,
                 "wrestler_id": created_player.wrestler_id,
+                "manager_id": created_player.manager_id,
             }
 
     db.commit()
@@ -639,9 +694,19 @@ def _row_to_kwargs(model_cls, row: dict, datetime_type) -> dict:
     return kwargs
 
 
-def _insert_row(db: Session, model_cls, row: dict, datetime_type) -> None:
-    """Construct and stage a fresh ORM row from a plain (already-remapped) dict."""
-    db.add(model_cls(**_row_to_kwargs(model_cls, row, datetime_type)))
+def _insert_rows(db: Session, model_cls, rows: List[dict], datetime_type) -> None:
+    """Insert plain (already-remapped) dicts, in order."""
+    values = [_row_to_kwargs(model_cls, row, datetime_type) for row in rows]
+    mapper = inspect(model_cls)
+    if mapper.validators or mapper.version_id_col is not None:  # the ORM has a say in these rows
+        db.add_all([model_cls(**kwargs) for kwargs in values])
+        db.flush()
+        return
+    table = model_cls.__table__
+    columns = {col.key: col.name for col in mapper.columns}
+    # One statement takes rows with the same columns. An older checkpoint's rows can differ.
+    for names, batch in groupby(values, key=tuple):
+        db.execute(insert(table), [{columns[k]: v for k, v in kwargs.items()} for kwargs in batch] if names else [{}])
 
 
 def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
@@ -663,13 +728,61 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
     from models.core_models import PlayerDB
 
     players = db.query(PlayerDB).filter(PlayerDB.world_id == world_id).all()
-    links = [(player, player.federation_id, player.wrestler_id) for player in players]
+    links = [(player, player.federation_id, player.wrestler_id, player.manager_id) for player in players]
     for player in players:
         player.federation_id = None
         player.wrestler_id = None
+        player.manager_id = None
     if players:
         db.flush()
     return links
+
+
+def _detach_follows(db: Session, world_id: str) -> List[Dict[str, Any]]:
+    """Record and remove the world's wrestler follows before overwrite.
+
+    Follows belong to people, not to checkpoints, but each one points at a
+    wrestler row that the overwrite deletes and writes again. They are taken
+    off first so the delete isn't blocked, then put back on the restored rows.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    rows = db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).all()
+    saved = [{"id": f.id, "user_id": f.user_id, "wrestler_id": f.wrestler_id, "created_at": f.created_at}
+             for f in rows]
+    if rows:
+        db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).delete(synchronize_session=False)
+        db.flush()
+    return saved
+
+
+def _reattach_follows(
+    db: Session,
+    follows: List[Dict[str, Any]],
+    world_id: str,
+    tables: Dict[str, List[Dict[str, Any]]],
+    id_map: Dict[str, str],
+) -> None:
+    """Put follows back on the restored wrestlers.
+
+    A wrestler the checkpoint doesn't have loses its follows. The last seen
+    state is cleared, so the next daily check takes a fresh look instead of
+    alerting on everything the rewind undid.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    wrestler_ids = {
+        row["id"]: id_map[row["id"]]
+        for row in tables.get("game_wrestlers", [])
+        if row.get("id") in id_map
+    }
+    for f in follows:
+        new_id = wrestler_ids.get(f["wrestler_id"])
+        if new_id is None:
+            continue
+        db.add(WrestlerFollowDB(id=f["id"], user_id=f["user_id"], world_id=world_id, wrestler_id=new_id,
+                                last_state=None, created_at=f["created_at"]))
+    db.flush()
 
 
 def _reattach_player_links(
@@ -689,9 +802,11 @@ def _reattach_player_links(
         for row in tables.get("game_wrestlers", [])
         if row.get("id") in id_map
     }
-    for player, old_fed_id, old_wrestler_id in player_links:
+    manager_ids = {row["id"]: id_map[row["id"]] for row in tables.get("managers", []) if row.get("id") in id_map}
+    for player, old_fed_id, old_wrestler_id, old_manager_id in player_links:
         player.federation_id = fed_ids.get(old_fed_id) if old_fed_id else None
         player.wrestler_id = wrestler_ids.get(old_wrestler_id) if old_wrestler_id else None
+        player.manager_id = manager_ids.get(old_manager_id) if old_manager_id else None
     db.flush()
 
 
@@ -728,7 +843,7 @@ def _setup_branch_player_and_npcs(
         except ValueError as e:
             raise BranchRoleError("Cannot create a player in this branch") from e
     elif branch_player is not None:
-        claimed_fed_id = claimed_wrestler_id = None
+        claimed_fed_id = claimed_wrestler_id = claimed_manager_id = None
         player_type = branch_player.player_type
         if isinstance(branch_role, ExistingBranchRole):
             player_type = branch_role.player_type
@@ -760,12 +875,21 @@ def _setup_branch_player_and_npcs(
                     "did not exist when this checkpoint was saved."
                 )
 
+        elif player_type == "manager" and branch_player.manager_id:
+            claimed_manager_id = id_map.get(branch_player.manager_id)
+            if claimed_manager_id is None:
+                raise BranchPlayerMissingError(
+                    "Cannot open this checkpoint as a branch: your manager "
+                    "did not exist when this checkpoint was saved."
+                )
+
         created_player = PlayerDB(
             user_id=branch_player.user_id,
             world_id=branch_world_id,
             player_type=player_type,
             federation_id=claimed_fed_id,
             wrestler_id=claimed_wrestler_id,
+            manager_id=claimed_manager_id,
         )
         db.add(created_player)
 
@@ -808,15 +932,17 @@ def _claim_branch_entity(db: Session, world_id: str, model, player_link, entity_
     return entity
 
 
-def _expunge_deleted_rows(db: Session, model_by_table: dict, preserved_ids: set) -> None:
-    """Evict deleted child-table ORM instances whose PKs will be re-inserted."""
+def _expunge_deleted_rows(db: Session, model_by_table: dict, world_id: str, preserved_ids: set) -> None:
+    """Evict the overwritten world's child-table ORM instances: their rows are gone, or about to be new ones."""
     from models.core_models import WorldDB
 
     child_classes = tuple(cls for cls in model_by_table.values() if cls is not WorldDB)
     for obj in list(db.identity_map.values()):
         if isinstance(obj, child_classes):
-            identity = inspect(obj).identity
-            if identity and identity[0] in preserved_ids:
+            state = inspect(obj)
+            # An expired row is read again before it's used, so only what is still loaded can be out of date.
+            its_world = state.dict.get("world_id") if "world_id" in state.mapper.columns else world_id
+            if its_world == world_id or state.identity and state.identity[0] in preserved_ids:
                 db.expunge(obj)
 
 

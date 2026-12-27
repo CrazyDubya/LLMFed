@@ -21,7 +21,7 @@ CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
 REPAIR_REVISION = "2ad71a0cb6e4"
-DREAM_MATCHES_REVISION = "e3b8f1a6c2d9"
+INDEX_MATCH_LOOKUPS_REVISION = "d7b2f4a9c613"
 
 
 def alembic(db_url, *args):
@@ -288,7 +288,7 @@ def test_upgrade_master_database(tmp_path, revision):
 def test_snapshot_wrestler_index_upgrade_and_downgrade(tmp_path):
     db_path = tmp_path / "wrestler-index.db"
     db_url = f"sqlite:///{db_path}"
-    alembic(db_url, "upgrade", DREAM_MATCHES_REVISION)
+    alembic(db_url, "upgrade", INDEX_MATCH_LOOKUPS_REVISION)
     with sqlite3.connect(db_path) as db:
         db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
         db.execute(
@@ -308,7 +308,7 @@ def test_snapshot_wrestler_index_upgrade_and_downgrade(tmp_path):
             ('{"wrestlers": {}, "stats": {}}',),
         )
 
-    alembic(db_url, "downgrade", DREAM_MATCHES_REVISION)
+    alembic(db_url, "downgrade", INDEX_MATCH_LOOKUPS_REVISION)
     with sqlite3.connect(db_path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(world_snapshots)")}
         assert "wrestler_index" not in columns

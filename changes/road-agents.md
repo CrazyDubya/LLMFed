@@ -1,0 +1,1 @@
+- **Road agents.** Hire up to three old hands, from the retired or your own veterans, to lay out matches. Each has a speciality, like tag teams or big men, and a match that suits them gets better.

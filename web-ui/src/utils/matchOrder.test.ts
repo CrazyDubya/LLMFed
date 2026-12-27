@@ -25,4 +25,16 @@ describe('match order lines', () => {
     expect(eliminationLine(order)).toBe('Ace by Blaze (9 min).');
     expect(entryLine(null)).toBeNull();
   });
+
+  it('reads a gauntlet run', () => {
+    const order: MatchOrder = {
+      kind: 'gauntlet',
+      entries: [{ id: 'r', name: 'Runner', minute: 0 }, { id: 'a', name: 'Ace', minute: 0 },
+        { id: 'b', name: 'Blaze', minute: 7 }],
+      eliminations: [{ id: 'a', name: 'Ace', by_id: 'r', by_name: 'Runner', minute: 7, how: 'pinfall' },
+        { id: 'r', name: 'Runner', by_id: 'b', by_name: 'Blaze', minute: 13, how: 'submission' }],
+    };
+    expect(entryLine(order)).toBe('Runner took them on in order: Ace (0 min), Blaze (7 min).');
+    expect(eliminationLine(order)).toBe('Ace by Runner (7 min), Runner by Blaze (13 min).');
+  });
 });

@@ -181,7 +181,7 @@ def test_checkpoint_wrestler_index_shape_and_deferred_loading(tmp_path):
             assert set(snap.wrestler_index["wrestlers"].keys()) == {"ace", "brick", "cole", "dex"}
             for w in snap.wrestler_index["wrestlers"].values():
                 assert set(w.keys()) <= set(snapshot_service.WRESTLER_INDEX_FIELDS)
-                assert "popularity" not in w and "world_id" not in w
+                assert "morale" not in w and "world_id" not in w
             assert set(snap.wrestler_index["stats"].keys()) == {"ace", "brick", "cole", "dex"}
             for st in snap.wrestler_index["stats"].values():
                 assert set(st.keys()) == set(dreams.STAT_KEYS)
@@ -261,6 +261,7 @@ def test_checkpoint_indexed_matches_legacy_fallback_and_errors(tmp_path):
                     dreams._open(db, "u1", f"snapshot:{snap_id}").load(db, "nostats")
                 result = (
                     listing,
+                    match.entrants,
                     match.winner_keys,
                     match.finish_type,
                     match.match_rating,

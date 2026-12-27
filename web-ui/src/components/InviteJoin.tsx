@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { ApiError, api, type InvitePreview, type Player, type PlayerCreateData } from '../api/client';
+import { ApiError, api, type InvitePreview, type Player, type PlayerCreateData, type PlayerType } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { Button, Skeleton, inputClass } from './ui';
@@ -24,14 +24,14 @@ export default function InviteJoin({ code }: { code: string }) {
     queryFn: ({ signal }) => api.previewInvite(code, signal),
     retry: false,
   });
-  const [as, setAs] = useState<'promoter' | 'wrestler'>('promoter');
+  const [as, setAs] = useState<PlayerType>('promoter');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
 
   const openGame = (worldId: string, player: Player) => {
     setGame(worldId, player);
-    navigate(player.player_type === 'promoter' ? '/promoter' : '/wrestler');
+    navigate(`/${player.player_type}`);
   };
 
   const act = async (work: () => Promise<void>) => {
@@ -116,7 +116,7 @@ export default function InviteJoin({ code }: { code: string }) {
     );
   }
 
-  const nameLabel = as === 'promoter' ? 'Federation name' : 'Ring name';
+  const nameLabel = as === 'promoter' ? 'Federation name' : as === 'manager' ? 'Your name' : 'Ring name';
   return (
     <form
       aria-label={`Join ${invite.world_name}`}
@@ -126,6 +126,7 @@ export default function InviteJoin({ code }: { code: string }) {
         void act(async () => {
           const data: PlayerCreateData = { world_id: invite.world_id, invite_code: invite.code, player_type: as };
           if (as === 'promoter') data.federation_name = name.trim() || 'My Wrestling Federation';
+          else if (as === 'manager') data.manager_name = name.trim() || 'The Agent';
           else data.wrestler_name = name.trim() || 'The Rookie';
           openGame(invite.world_id, await api.createPlayer(data));
         });
@@ -134,7 +135,7 @@ export default function InviteJoin({ code }: { code: string }) {
       {heading}
       <fieldset className="flex flex-wrap gap-2">
         <legend className="sr-only">Play as</legend>
-        {(['promoter', 'wrestler'] as const).map(kind => (
+        {(['promoter', 'wrestler', 'manager'] as const).map(kind => (
           <label
             key={kind}
             className={`flex min-h-11 cursor-pointer items-center gap-2 rounded border px-3 py-2 text-sm ${
@@ -149,7 +150,7 @@ export default function InviteJoin({ code }: { code: string }) {
               onChange={() => setAs(kind)}
               className="accent-amber-600"
             />
-            {kind === 'promoter' ? 'Run a promotion' : 'Play a wrestler'}
+            {kind === 'promoter' ? 'Run a promotion' : kind === 'wrestler' ? 'Play a wrestler' : 'Manage wrestlers'}
           </label>
         ))}
       </fieldset>
@@ -161,7 +162,7 @@ export default function InviteJoin({ code }: { code: string }) {
           value={name}
           onChange={e => setName(e.target.value)}
           className={inputClass}
-          placeholder={as === 'promoter' ? 'My Wrestling Federation' : 'The Rookie'}
+          placeholder={as === 'promoter' ? 'My Wrestling Federation' : as === 'manager' ? 'The Agent' : 'The Rookie'}
         />
       </div>
       {actionError && <p role="alert" className="text-red-400 text-sm">{actionError}</p>}
