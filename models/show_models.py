@@ -189,7 +189,7 @@ class MatchEventDB(Base):
     target_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     event_type = Column(String(30), nullable=False)  # move, reversal, highspot, finish, etc.
     description = Column(Text, nullable=False)
-    crowd_reaction = Column(String(30), nullable=True)
+    crowd_reaction = Column(Text, nullable=True)
     heat_change = Column(Integer, default=0)
     momentum_change = Column(Integer, default=0)
     damage = Column(Integer, default=0)
