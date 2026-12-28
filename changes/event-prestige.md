@@ -1,0 +1,1 @@
+- **Annual event prestige**: a pay-per-view that returns each year under the same name carries its last five editions' reputation (8 points per star above or below 3, from 50, kept between 20 and 100). Buys scale with it, from 12% fewer to 20% more, and the card forecast shows it.

@@ -1,0 +1,1 @@
+- **Popularity settles:** once a week everyone drifts a tenth of the way toward what their last eight weeks support: their share of wins, how good their matches were, how well they talk, and a belt. Nobody sits at 100 or at zero for years on an old run any more. The injured are left alone.

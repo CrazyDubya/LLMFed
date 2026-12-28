@@ -1,0 +1,1 @@
+- **Rivalry heat follows live feuds:** a match added story heat if any line in the world's history had ever named both wrestlers, even years ago, and finding out meant a text search through the whole log for every pair. It now asks whether a feud between them is running. Old enemies cool off, and long-running worlds do less work per match.

@@ -206,7 +206,7 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(cardRequests()).toHaveLength(1);
   await act(async () => finishRemoval());
   expect(cardRequests()).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form') && !path.includes('/road-agents'))).toHaveLength(2);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/game/federations/fed/form')).toHaveLength(1);
   expect(screen.queryByText('Main event bout')).toBeNull();
   expect(removePromo.disabled).toBe(false);
@@ -374,6 +374,9 @@ it('books an attack, which needs a target, through the angle route', async () =>
   render(<App />);
 
   fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'betrayal' } });
+  expect(screen.getByLabelText('Turns on the group')).toBeTruthy();
+  expect(screen.getByLabelText('Stablemate they turn on')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'attack' } });
   expect(screen.queryByLabelText('Booked promo turn (NPCs only)')).toBeNull();
   fireEvent.change(screen.getByLabelText('Attacker'), { target: { value: 'a' } });
@@ -384,6 +387,35 @@ it('books an attack, which needs a target, through the angle route', async () =>
   fireEvent.click(book);
   await screen.findByRole('button', { name: '+ Add Promo Segment' });
   expect(bookAngle).toHaveBeenCalledWith('show', 'attack', 'a', 'b', false);
+});
+
+it('books a contract signing with how it ends', async () => {
+  const bookAngle = vi.spyOn(api, 'bookAngle').mockResolvedValue({});
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'signing' } });
+  fireEvent.change(screen.getByLabelText('Speaker'), { target: { value: 'a' } });
+  fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'b' } });
+  fireEvent.change(screen.getByLabelText('How it ends'), { target: { value: 'brawl' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Segment' }));
+  await screen.findByRole('button', { name: '+ Add Promo Segment' });
+  expect(bookAngle).toHaveBeenCalledWith('show', 'signing', 'a', 'b', false, 'brawl');
 });
 
 it('shows the booked speaker and optional target on the current card', async () => {
@@ -704,4 +736,133 @@ it('lets the guest of a joint supershow book and remove only their own half', as
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove Atlas vs Blaze' }));
   await waitFor(() => expect(removeSegment).toHaveBeenCalledTimes(1));
+});
+
+it('books a run-in for one side of a singles match', async () => {
+  const wrestlers = [
+    { id: 'a', name: 'First Wrestler' },
+    { id: 'b', name: 'Second Wrestler' },
+    { id: 'c', name: 'Third Wrestler' },
+  ];
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': wrestlers,
+      '/game/federations/fed/championships': [],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.change(screen.getByLabelText('Run-in (optional)'), { target: { value: 'c' } });
+  fireEvent.change(screen.getByLabelText('To help'), { target: { value: 'b' } });
+  expect(screen.getByText(/catches a run-in about one time in four/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch.mock.calls[0][0].interference).toEqual({ helper_id: 'c', helps_id: 'b' });
+});
+
+it('puts a second title on the line when the two champions meet', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [
+        { id: 'belt', name: 'World Championship', current_holder_id: 'a', is_tag_team: false },
+        { id: 'intl', name: 'International Title', current_holder_id: 'b', is_tag_team: false },
+      ],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Title Match' }));
+  expect(screen.queryByRole('combobox', { name: 'Unify with' })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'belt' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Unify with' }), { target: { value: 'intl' } });
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    championship_id: 'belt', unify_championship_id: 'intl',
+  }));
+});
+
+it('puts a match on a pay-per-view kickoff', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Big Show', show_type: 'ppv' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Kickoff pre-show/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({ kickoff: true }));
+});
+
+it('lets the promoter pick who referees the match', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/referees': { federation_id: 'fed', referees: [
+        { id: 'r1', name: 'Earl Davis', trait: 'strict', label: 'Strict', active: true, matches: 12 },
+        { id: 'r2', name: 'Tim Rios', trait: 'lenient', label: 'Lenient', active: false, matches: 3 },
+      ] },
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  expect(screen.queryByRole('combobox', { name: 'Referee' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  const picker = await screen.findByRole('combobox', { name: 'Referee' });
+  expect([...picker.querySelectorAll('option')].map(o => o.textContent))
+    .toEqual(['Whoever is on the rota', 'Earl Davis (Strict)']);
+  fireEvent.change(picker, { target: { value: 'r1' } });
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch.mock.calls[0][0].referee_id).toBe('r1');
 });

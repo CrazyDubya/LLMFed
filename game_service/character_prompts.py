@@ -11,6 +11,8 @@ from typing import List
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -97,12 +99,6 @@ BOOKER_SYSTEM = (
     "You understand that the best feuds have personal stakes and clear motivations."
 )
 
-MATCH_NARRATOR_SYSTEM = (
-    "You are a veteran wrestling journalist writing match reports. "
-    "Capture the drama and emotion of the match in vivid prose. "
-    "Never use generic phrases. Make each summary feel unique."
-)
-
 # ---------------------------------------------------------------------------
 # Tone and platform lookup maps
 # ---------------------------------------------------------------------------
@@ -143,9 +139,7 @@ def build_character_system_prompt(db: Session, wrestler_id: str) -> str:
     from models.game_models import GameWrestlerDB
     from game_service.ticker_query_helpers import get_active_gimmick
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "You are a professional wrestler."
 
@@ -162,13 +156,9 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     )
 
     wrestler_id = wrestler.id
-    stats = db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler_id)
 
     # Core identity
     archetype = gimmick.archetype if gimmick else "anti_hero"
@@ -217,9 +207,7 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
         ContractDB.status == "active",
     ).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if fed:
             parts.append(f"You work for {fed.name}.")
 
@@ -249,9 +237,7 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
             ).all()
             rival_names = []
             for rp in rival_parts[:2]:
-                rival = db.query(GameWrestlerDB).filter(
-                    GameWrestlerDB.id == rp.wrestler_id
-                ).first()
+                rival = lookups.by_id(db, GameWrestlerDB, rp.wrestler_id)
                 if rival:
                     rival_names.append(rival.name)
             if rival_names:
@@ -401,26 +387,4 @@ def build_booker_finish_prompt(wrestler1_name: str, wrestler2_name: str,
         f"WINNER: <{wrestler1_name} or {wrestler2_name}>\n"
         f"FINISH: <pinfall|submission|dq|countout|ref_stoppage>\n"
         f"REASONING: <1 sentence booking logic>"
-    )
-
-
-def build_match_narrative_prompt(winner_name: str, loser_name: str,
-                                 finish_type: str, finish_description: str,
-                                 rating: float, key_spots: List[str],
-                                 stipulation: str = "",
-                                 is_title_match: bool = False,
-                                 pronoun_note: str = "") -> str:
-    """Build the user prompt for generate_match_narrative()."""
-    stip_note = f" Stipulation: {stipulation}." if stipulation else ""
-    title_note = " This was a championship match." if is_title_match else ""
-    spots_summary = "; ".join(key_spots[-4:]) if key_spots else "a hard-fought contest"
-
-    return (
-        f"Write a dramatic 2-3 sentence wrestling match summary.\n"
-        f"Winner: {winner_name}. Loser: {loser_name}. "
-        f"Finish: {finish_type} ({finish_description}). "
-        f"Rating: {rating:.1f}/5.0 stars.{stip_note}{title_note}\n"
-        f"{pronoun_note}"
-        f"Key moments: {spots_summary}\n\n"
-        f"Write like a wrestling journalist. Vivid, concise, dramatic."
     )

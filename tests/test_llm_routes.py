@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from game_service import llm_policy
 from models.core_models import WorldStateDB
 from models.db_models import Base
 from models.game_models import GameWrestlerDB, PlayerDB, UserDB, WorldDB
@@ -64,7 +65,8 @@ def test_get_settings_defaults(llm_client):
     response = llm_client.get(URL, headers=llm_client.member)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["settings"] == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {}}
+    assert body["settings"] == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {},
+                                "big_nights": "yours", "big_night_share": 0.3}
     assert body["modes"] == ["off", "key_moments", "full"]
     assert "promo" in body["key_moment_features"]
     assert body["server_enabled"] is False
@@ -76,13 +78,32 @@ def test_settings_need_auth_and_a_real_world(llm_client):
     assert missing.status_code == 404
 
 
-def test_member_can_update_and_partial_updates_keep_fields(llm_client):
+def test_a_world_cannot_go_past_what_the_server_allows(llm_client, monkeypatch):
+    member = llm_client.member
+    for ask in ({"daily_budget_usd": 1.01}, {"clear_daily_budget": True}):
+        response = llm_client.put(URL, headers=member, json=ask)
+        assert response.status_code == 422
+        assert response.json()["message"] == "A world on this server can spend at most $1.00 a day on AI."
+    assert llm_client.put(URL, headers=member, json={"daily_budget_usd": 0.4}).json()["settings"]["daily_budget_usd"] == 0.4
+
+    # A setting from before the server had a maximum counts as the maximum.
+    with llm_client.sessions.begin() as db:
+        llm_policy.set_settings(db.get(WorldDB, "llm-world"), {"mode": "full", "daily_budget_usd": None})
+    usage = llm_client.get("/game/worlds/llm-world/llm-usage", headers=member).json()
+    assert (usage["today"]["budget_usd"], usage["world_budget_max_usd"], usage["server_budget_reached"]) == (1.0, 1.0, False)
+    monkeypatch.setenv(llm_policy.WORLD_MAX_ENV, "3")
+    assert llm_client.get(URL, headers=member).json()["settings"]["daily_budget_usd"] == 3.0
+
+
+def test_member_can_update_and_partial_updates_keep_fields(llm_client, monkeypatch):
+    monkeypatch.setenv(llm_policy.WORLD_MAX_ENV, "none")
     response = llm_client.put(URL, headers=llm_client.member, json={
         "mode": "key_moments", "daily_budget_usd": 2.5, "overrides": {"social": True},
     })
     assert response.status_code == 200, response.text
     assert response.json()["settings"] == {
         "mode": "key_moments", "daily_budget_usd": 2.5, "overrides": {"social": True},
+        "big_nights": "yours", "big_night_share": 0.3,
     }
     response = llm_client.put(URL, headers=llm_client.member, json={"mode": "full"})
     assert response.json()["settings"]["daily_budget_usd"] == 2.5

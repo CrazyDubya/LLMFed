@@ -1,0 +1,1 @@
+- **Medical staff**: the business office can hire basic, good or elite medical staff for a weekly fee; each Sunday injured wrestlers' return dates come one to three days sooner, and the cost shows in the books and statements.

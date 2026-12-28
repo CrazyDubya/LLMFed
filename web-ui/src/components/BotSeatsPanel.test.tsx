@@ -34,6 +34,13 @@ describe('BotSeatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect((await screen.findByTestId('bot-token')).textContent).toBe('lfb_secret_token');
     expect(api.addBot).toHaveBeenCalledWith('w1', 'Booker');
+    expect(screen.getByTestId('bot-web-address').textContent).toBe(`${window.location.origin}/mcp`);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy token' }));
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith('lfb_secret_token');
+    vi.unstubAllGlobals();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByTestId('bot-token')).toBeNull();
   });

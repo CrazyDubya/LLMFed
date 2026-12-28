@@ -33,8 +33,12 @@ def week_start(game_date: str) -> str:
     return (day - timedelta(days=day.weekday())).strftime("%Y-%m-%d")
 
 
+def _mean(values: List[float]) -> float:
+    return round(sum(values) / len(values), 2)
+
+
 def _avg(values: List[float]) -> Optional[float]:
-    return round(sum(values) / len(values), 2) if values else None
+    return _mean(values) if values else None
 
 
 def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks: int = DEFAULT_WEEKS) -> dict:
@@ -77,7 +81,7 @@ def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks
     weeks_won: Dict[str, int] = defaultdict(int)
     week_rows = []
     for start in sorted(by_week, reverse=True):
-        averages = {fed_id: _avg(values) for fed_id, values in by_week[start].items() if fed_id in names}
+        averages = {fed_id: _mean(values) for fed_id, values in by_week[start].items() if fed_id in names}
         if not averages:
             continue
         top = max(averages.values())
@@ -101,7 +105,7 @@ def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks
         a_wins = b_wins = ties = 0
         for week in by_week.values():
             if a in week and b in week:
-                a_avg, b_avg = _avg(week[a]), _avg(week[b])
+                a_avg, b_avg = _mean(week[a]), _mean(week[b])
                 if a_avg > b_avg:
                     a_wins += 1
                 elif b_avg > a_avg:

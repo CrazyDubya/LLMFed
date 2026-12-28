@@ -20,19 +20,21 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
+from game_service.eras import runs as era_runs
 from game_service.intent_service import create_intent
 from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
+from models.franchise_models import FranchiseDecisionDB, FranchiseOrderDB, SeasonSkipDB
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
-    WorldDB,
+    PromotionPactDB,
+    MentorshipDB, TagTeamDB, WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -48,15 +50,18 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # scouting shortlist, audience) are for its own players and are not listed here.
 SPECTATOR_READS = {
     ("GET", "/game/worlds/{world_id}/promotion-war"),
+    ("GET", "/game/worlds/{world_id}/monthly-summary"),  # public results, title changes and signings
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
     ("GET", "/game/analytics/world/{world_id}/leaderboard"),
     ("GET", "/game/analytics/world/{world_id}/match-quality"),
     ("GET", "/game/analytics/world/{world_id}/summary"),
     ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
     ("GET", "/game/championships/{championship_id}/history"),
+    ("GET", "/game/championships/{championship_id}/lineage"),  # history across unifications
     ("GET", "/game/championships/{championship_id}/page"),
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
+    ("GET", "/game/federations/{federation_id}/championships/retired"),  # retired titles, like title histories
     ("GET", "/game/federations/{federation_id}/roster"),
     ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
     ("GET", "/game/federations/{federation_id}/shows"),
@@ -70,6 +75,7 @@ SPECTATOR_READS = {
     ("GET", "/game/worlds/{world_id}"),
     ("GET", "/game/worlds/{world_id}/federations"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
+    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/crowns"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
     ("GET", "/game/worlds/{world_id}/free-agents"),
     ("GET", "/game/worlds/{world_id}/manager-bonds"),
@@ -98,6 +104,16 @@ SHOWS_FEDERATIONS = {
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
     ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
+    ("GET", "/game/worlds/{world_id}/my-manager"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("GET", "/game/worlds/{world_id}/my-manager/prospects"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("POST", "/game/worlds/{world_id}/my-manager/approach"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("POST", "/game/worlds/{world_id}/my-manager/talk"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("POST", "/game/worlds/{world_id}/my-manager/pitch"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("POST", "/game/worlds/{world_id}/my-manager/lesson"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/my-manager/clients/{wrestler_id}"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/manager-offers"): "Only the player who is this wrestler; tests/test_play_as_manager.py covers it.",
+    ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/manager-offers/{manager_id}"): "Only the player who is this wrestler; tests/test_play_as_manager.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/career/{wrestler_id}/manager"): "Only the player who is this wrestler; tests/test_play_as_manager.py covers it.",
     ("GET", "/game/worlds/{world_id}/career/{wrestler_id}"): "Only the player who is this wrestler; tests/test_career.py covers it.",
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/pitch"): "Only the player who is this wrestler; tests/test_career.py covers it.",
     ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/agent"): "Only the player who is this wrestler; tests/test_career.py covers it.",
@@ -110,6 +126,11 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/booker"): "Only the player who is this wrestler; tests/test_booker_talks.py covers it.",
     ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/team/train"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/team/offers/{team_offer_id}"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means
@@ -118,11 +139,13 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 # anyone holding a host's link may see which world it opens (test_world_invites.py).
 # /game/notifications/* is each signed-in person's own alerts inbox, never another
 # world's or person's; tests/test_notifications.py checks one person can't read another's.
+# /game/puzzle is each signed-in person's own daily puzzle; its board lists only people who share a
+# world with them (tests/test_puzzle.py::test_a_streak_and_strangers).
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
     r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/"
-    r"|/game/scenarios$|/game/notifications)"
+    r"|/game/scenarios$|/game/notifications|/game/puzzle$)"
 )
 
 
@@ -162,8 +185,11 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def world(tmp_path_factory):
+    # A file, so each session has its own connection as in the real app. In memory they'd share one,
+    # and a request closing its session would undo half of a day that's advancing in the background.
+    path = tmp_path_factory.mktemp("routes") / "worlds.db"
+    engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 60})
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions.begin() as db:
@@ -256,11 +282,35 @@ def _seed(w: World) -> None:
             world_id=wid, kind="trade", proposer_federation_id=fid, partner_federation_id=other.id,
             terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
             proposed_on=today, respond_by=today)
-        db.add(deal)
+        pact = PromotionPactDB(
+            world_id=wid, kind="bet", status="proposed", proposer_federation_id=fid, partner_federation_id=other.id,
+            terms={"stake": "dark"}, proposed_on=today, respond_by=today)
+        db.add_all([deal, pact])
+        team = TagTeamDB(world_id=wid, name="Protection Test Team", wrestler1_id=wrestlers[1],
+                         wrestler2_id=wrestlers[2], is_active=True)
+        db.add(team)
+        mentorship = MentorshipDB(world_id=wid, federation_id=fid, mentor_id=wrestlers[1],
+                                  protege_id=wrestlers[2], started_date=today, is_active=True)
+        db.add(mentorship)
+        order = FranchiseOrderDB(world_id=wid, federation_id=fid, position=1, move="open_school",
+                                 due_when={"type": "cash_over", "amount": 9e9}, created_on=today)
+        decision = FranchiseDecisionDB(world_id=wid, federation_id=fid, tick=1, game_date=today, kind="culture",
+                                       status="waiting", headline="How should the locker room be run?")
+        # Already past its season, so agreeing is answered without playing a year.
+        skip = SeasonSkipDB(world_id=wid, proposed_by=player["id"], seasons=1, from_date="2025-01-01",
+                            until_date="2026-01-01", days_total=365)
+        db.add_all([order, decision, skip])
         db.commit()
+        run = era_runs.create(db, db.get(WorldDB, wid), player["user_id"], 1)
+        db.commit()
+        ids["run_id"], ids["moment_id"] = run.id, era_runs.now(db, run).id
+        ids["order_id"], ids["decision_id"], ids["skip_id"] = order.id, decision.id, skip.id
+        ids["team_id"] = team.id
+        ids["mentorship_id"] = mentorship.id
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
         ids["deal_id"] = deal.id
+        ids["pact_id"] = pact.id
     ids["today"] = today
     year, month, day = (int(x) for x in today.split("-"))
     ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"
@@ -362,6 +412,12 @@ def _seed(w: World) -> None:
         db.add(invasion)
         db.flush()
         ids["invasion_id"] = invasion.id
+        from models.game_models import RivalCallDB
+        call = RivalCallDB(world_id=wid, rival_federation_id=rival_fed.id, player_federation_id=fid, game_date=today,
+                           answer_by=ids["later"], kind="dare", topic={"stake": 10}, line="Route test?")
+        db.add(call)
+        db.flush()
+        ids["call_id"] = call.id
         from models.game_models import BackstageIncidentDB
         incident = BackstageIncidentDB(world_id=wid, federation_id=fid, kind="fight", wrestler_id=ids["wrestlers"][0],
                                        other_id=ids["wrestlers"][1], occurred_on=today, summary="Route test.",
@@ -369,6 +425,13 @@ def _seed(w: World) -> None:
         db.add(incident)
         db.flush()
         ids["incident_id"] = incident.id
+        from models.game_models import LifeEventDB
+        life = LifeEventDB(world_id=wid, wrestler_id=ids["wrestlers"][0], game_date=today, event_type="divorce",
+                           description="Route test.", severity=7, morale_impact=-5)
+        db.add(life)
+        db.flush()
+        ids["event_id"] = life.id
+        ids["team_offer_id"] = "no-such-offer"
         from models.game_models import DreamMatchDB
         dream = DreamMatchDB(world_id=wid, user_id=OWNER, match_type="singles", entrants=[], winner_keys=[], spots=[])
         db.add(dream)
@@ -410,6 +473,8 @@ def _value(name: str, ids: Dict[str, Any]) -> Any:
         "participant_ids": w[:2], "wrestler_ids": w[:4], "founding_member_ids": [w[7], w[0]],
         "game_date": ids["later"], "scheduled_date": ids["later"],
         "name": "Route Test", "days": 1, "n_ticks": 1, "decision": "defer",
+        "writer_id": "route-test", "pitch_id": "route-test",
+        "subject_kind": "title", "subject_id": ids.get("championship_id"),
         "challenger_wrestler_id": w[0], "opponent_wrestler_id": ids.get("rival_wrestler_id"),
     }
     if name in by_name:
@@ -431,6 +496,8 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
         return known
     if "enum" in schema:
         return schema["enum"][0]
+    if "const" in schema:
+        return schema["const"]
     choices = re.fullmatch(r"\^\(([\w|]+)\)\$", schema.get("pattern", ""))
     if choices:
         return choices.group(1).split("|")[-1]
@@ -453,6 +520,7 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 
 # Bodies the schema alone can't get right.
 BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
+    ("POST", "/game/worlds/{world_id}/eras/{run_id}/return"): lambda ids: {"moment_id": ids["moment_id"], "name": "Back"},
     ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
     ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
         {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},

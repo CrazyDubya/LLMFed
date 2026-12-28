@@ -9,6 +9,7 @@ const KIND_LABELS: Record<SearchKind, string> = {
   show: 'Show',
   storyline: 'Feud',
   stable: 'Stable',
+  press: 'Press',
 };
 
 const DELAY_MS = 250;

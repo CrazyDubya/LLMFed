@@ -1,0 +1,1 @@
+- **Dare another promoter:** challenge another promotion, human or AI, to a target for the quarter: average rating, fans, four-star matches or budget growth. Whoever hits it, or gets closer, wins a trophy and a little momentum.

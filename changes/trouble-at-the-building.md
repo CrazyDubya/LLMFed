@@ -1,0 +1,1 @@
+- **Trouble at the building.** About one live night in five, the lights fail, the ring breaks or somebody is stuck at the airport. You get one choice before the next segment, and each one costs money, the crowd or the match.

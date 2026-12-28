@@ -1,0 +1,1 @@
+- **Stakes for teams:** two regular tag teams can fight with their partnership on the line, and the losers can't team again for a year. Two stables can put themselves on the line in a one-on-one, a tag match or War Games: the losing group is over and the winners gain standing.

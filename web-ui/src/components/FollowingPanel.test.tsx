@@ -59,3 +59,18 @@ it('shows why a follow was refused', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Follow' }));
   expect(await screen.findByText(/up to 25 wrestlers/)).toBeDefined();
 });
+
+it('follows a promotion or a title from the list', async () => {
+  const options = [{ kind: 'promotion' as const, id: 'f', name: 'Night Fight' }, { kind: 'title' as const, id: 't', name: 'World Title' }];
+  vi.spyOn(api, 'getFollows').mockResolvedValue({ ...view, following: [], subjects: { limit: 10, following: [], options } });
+  const set = vi.spyOn(api, 'setSubjectFollow')
+    .mockResolvedValueOnce({ limit: 10, options: [options[0]], following: [{ ...options[1], about: 'held by Ace Storm' }] })
+    .mockResolvedValueOnce({ limit: 10, options, following: [] });
+  render(<MemoryRouter><FollowingPanel worldId="w" /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText('Follow a promotion or a title'), { target: { value: 'title:t' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
+  expect((await screen.findByTestId('followed-subject')).textContent).toContain('World Title held by Ace Storm');
+  expect(set).toHaveBeenLastCalledWith('w', options[1], true);
+  fireEvent.click(screen.getByRole('button', { name: 'Unfollow World Title' }));
+  await vi.waitFor(() => expect(screen.queryByTestId('followed-subject')).toBeNull());
+});

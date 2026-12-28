@@ -228,7 +228,9 @@ def test_only_completed_regular_market_shows_charge_and_grow(booking_client, mon
         assert show.is_canceled is not booked
         assert fed.weekly_revenue == pytest.approx(show.gate_revenue + ppv_revenue - cost)
         assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
-        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
+        from game_service.world_ticker import STAGING_PRESTIGE, STAGING_SHARE
+        staging = (show.gate_revenue or 0) * (STAGING_SHARE + STAGING_PRESTIGE * (fed.prestige / 100) ** 2)
+        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue - staging
         ticker = WorldTicker(db, b.world_id)
         ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
         ticker._economy_tick()

@@ -1,0 +1,1 @@
+- **Several promoters can play at the same moment:** on a SQLite world, drafting a card while anyone else was saving failed with a server error. Writes now wait their turn, for up to 30 seconds. **Draft my card** also no longer fails when two of your wrestlers refuse to work together: it leaves the lower-ranked one off until you settle it, and so does the league autopilot.

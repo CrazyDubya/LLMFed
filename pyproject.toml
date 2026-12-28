@@ -42,9 +42,110 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "flake8",
-    "mypy",
+    "mypy==2.5.*",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["api_gateway", "agent_service", "cli", "core_engine", "game_service", "llm_abstraction", "models"]
+
+# Type checks for the server. CI runs plain `mypy`.
+[tool.mypy]
+files = ["api_gateway", "core_engine", "game_service", "llm_abstraction", "models"]
+python_version = "3.10"
+check_untyped_defs = true
+ignore_missing_imports = true
+implicit_optional = true
+allow_redefinition = true
+
+# Database columns count as "any type", because the models are written in the
+# older Column style. Everything else is checked: wrong or missing arguments,
+# a possible None where a value is needed, misspelled names.
+[[tool.mypy.overrides]]
+module = "sqlalchemy.*"
+follow_imports = "skip"
+
+# Files not brought up to standard yet. When you fix one, take it off. Don't
+# add to it: new files start checked, and so does the money and contract code.
+[[tool.mypy.overrides]]
+module = [
+    "api_gateway.main",
+    "api_gateway.routes.booking_routes",
+    "api_gateway.routes.celebrity_routes",
+    "api_gateway.routes.feud_template_routes",
+    "api_gateway.routes.storyline_routes",
+    "api_gateway.routes.vignette_routes",
+    "api_gateway.routes.vision_routes",
+    "api_gateway.routes.world_routes",
+    "api_gateway.security",
+    "core_engine.big_matches",
+    "core_engine.crowd",
+    "core_engine.llm_client",
+    "core_engine.match_aftermath",
+    "core_engine.match_db_integration",
+    "core_engine.match_engine",
+    "core_engine.match_rating",
+    "core_engine.match_story",
+    "core_engine.move_names",
+    "core_engine.prompt_builder",
+    "game_service.angle_service",
+    "game_service.assistant_lookups",
+    "game_service.booker_talk_service",
+    "game_service.booking_vision_service",
+    "game_service.briefcase_service",
+    "game_service.career_service",
+    "game_service.character_agent",
+    "game_service.creative_plan_service",
+    "game_service.custom_roster_service",
+    "game_service.dream_match_service",
+    "game_service.eras.bridge",
+    "game_service.eras.engine",
+    "game_service.eras.laws",
+    "game_service.eras.lives",
+    "game_service.eras.season",
+    "game_service.eras.succession",
+    "game_service.follow_service",
+    "game_service.franchise.autopilot",
+    "game_service.franchise.catch_up",
+    "game_service.franchise.deciding",
+    "game_service.franchise.moves",
+    "game_service.history_service",
+    "game_service.incident_service",
+    "game_service.intent_service",
+    "game_service.inter_federation_service",
+    "game_service.interview_service",
+    "game_service.llm_tape",
+    "game_service.maintenance_service",
+    "game_service.multiplayer_service",
+    "game_service.needs_you_service",
+    "game_service.persona_service",
+    "game_service.play_match_service",
+    "game_service.player_action_handler",
+    "game_service.politics_service",
+    "game_service.ppv_calendar_service",
+    "game_service.promo_judge",
+    "game_service.promoter_tournament_service",
+    "game_service.ratings_history_service",
+    "game_service.record_book",
+    "game_service.record_chase_service",
+    "game_service.repackage_service",
+    "game_service.rival_service",
+    "game_service.school_service",
+    "game_service.season_service",
+    "game_service.show_service",
+    "game_service.snapshot_service",
+    "game_service.social_media_service",
+    "game_service.stable_service",
+    "game_service.surprise_service",
+    "game_service.team_name_service",
+    "game_service.tick_feed",
+    "game_service.timeline_service",
+    "game_service.tournament_service",
+    "game_service.viewership_service",
+    "game_service.world_blueprint",
+    "game_service.world_service",
+    "game_service.world_ticker",
+    "llm_abstraction.provider",
+    "models.db_models",
+]
+ignore_errors = true
