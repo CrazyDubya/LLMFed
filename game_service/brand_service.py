@@ -30,7 +30,7 @@ from typing import Callable, Dict, List, Optional, Set
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from models.game_models import (
     BrandDB, BrandDraftDB, BrandRosterDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB,
     PPVEventDB, ShowDB, ShowSegmentDB, TagTeamDB, WorldDB,
@@ -73,11 +73,11 @@ def brands(db: Session, federation_id: str) -> List[BrandDB]:
 
 def _signed(db: Session, federation_id: str) -> List[GameWrestlerDB]:
     """Active wrestlers on an active contract with this promotion, in a stable order."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
+    return lookups.rows(db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == federation_id,
         ContractDB.status == "active",
         GameWrestlerDB.is_active.is_(True),
-    ).order_by(GameWrestlerDB.id).all()
+    ).order_by(GameWrestlerDB.id))
 
 
 def _assignments(db: Session, federation_id: str) -> Dict[str, BrandRosterDB]:
