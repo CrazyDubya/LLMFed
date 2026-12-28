@@ -12,6 +12,9 @@ interface AuthContextType {
   token: string | null;
   login: (username: string, password: string) => Promise<void>;
   register: (email: string, username: string, password: string, signupCode?: string) => Promise<void>;
+  /** Both sign this browser in with the new password and every other one out. */
+  changePassword: (current: string, next: string) => Promise<void>;
+  resetPassword: (code: string, next: string) => Promise<void>;
   logout: () => void;
   sessionStatus: Session['status'];
   retrySessionCheck: () => void;
@@ -94,6 +97,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signIn(await api.register({ email, username, password, ...(signupCode && { signup_code: signupCode }) }));
   };
 
+  const changePassword = async (current: string, next: string) => {
+    signIn(await api.changePassword({ current_password: current, new_password: next }));
+  };
+
+  const resetPassword = async (code: string, next: string) => {
+    signIn(await api.resetPassword({ code, new_password: next }));
+  };
+
   const logout = () => {
     endHotSeat();
     clearSession();
@@ -103,7 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const user = session.status === 'signedIn' ? session.user : null;
   return (
     <AuthContext.Provider value={{
-      user, token: session.token, login, register, logout, sessionStatus: session.status, retrySessionCheck,
+      user, token: session.token, login, register, changePassword, resetPassword, logout, sessionStatus: session.status, retrySessionCheck,
     }}>
       {children}
     </AuthContext.Provider>

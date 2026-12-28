@@ -544,6 +544,7 @@ def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
         PromotionPactDB.kind == "dare", PromotionPactDB.status == "settled",
         (PromotionPactDB.proposer_federation_id == me_id) | (PromotionPactDB.partner_federation_id == me_id))
     me = db.get(GameFederationDB, me_id)
+    crews = deals.dealable_in(db, world, [me_id, *(str(f.id) for f in others)])
     dares = []
     for key, m in MEASURES.items():
         pace = measure(db, me, key, _after(today, -DARE_DAYS), today) if key != "money" else 0.0
@@ -554,8 +555,8 @@ def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
             "dares": dares, "bet_weeks": BET_WEEKS, "loan_weeks": LOAN_WEEKS,
             "price": {"min": MIN_PRICE, "max": MAX_PRICE, "suggested": SUGGESTED_PRICE},
             "average": average(db, me_id, _after(today, -28), today),
-            "roster": deals.dealable(db, world, me_id),
+            "roster": crews[me_id],
             "partners": [{"federation_id": f.id, "name": _name(f), "is_ai": bool(f.is_npc),
                           "average": average(db, str(f.id), _after(today, -28), today),
-                          "roster": deals.dealable(db, world, str(f.id))} for f in others if str(f.id) != me_id],
+                          "roster": crews[str(f.id)]} for f in others if str(f.id) != me_id],
             "pacts": [serialize(db, world, p, me_id) for p in rows[:SHOWN]]}
