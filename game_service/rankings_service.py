@@ -128,10 +128,10 @@ def _ranked(wrestlers: Sequence[GameWrestlerDB], tally: Dict[str, dict], champio
     return lists
 
 
-def _snapshot(db: Session, world: Optional[WorldDB], fed: GameFederationDB, today: date,
+def _snapshot(rows: Iterable[dict], world: Optional[WorldDB], today: date,
               wrestlers: Sequence[GameWrestlerDB], titles: Sequence[ChampionshipDB]) -> Dict[str, List[dict]]:
     ids = {w.id for w in wrestlers}
-    tally = _tally(_matches(db, fed.world_id), ids, today)
+    tally = _tally(rows, ids, today)
     champions = {t.current_holder_id for t in titles if t.current_holder_id}
     return _ranked(wrestlers, tally, champions, world)
 
@@ -149,8 +149,11 @@ def rankings(db: Session, fed: GameFederationDB, today_str: Optional[str]) -> Di
               .filter(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.isnot(False),
                       ChampionshipDB.is_tag_team.isnot(True))
               .order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name, ChampionshipDB.id).all())
-    now = _snapshot(db, world, fed, today, wrestlers, titles)
-    before = _snapshot(db, world, fed, today - timedelta(days=MOVEMENT_DAYS), wrestlers, titles)
+    week_ago = today - timedelta(days=MOVEMENT_DAYS)
+    rows = _matches(db, fed.world_id, since=(week_ago - timedelta(days=WINDOW_DAYS)).isoformat(),
+                    among=[w.id for w in wrestlers])
+    now = _snapshot(rows, world, today, wrestlers, titles)
+    before = _snapshot(rows, world, week_ago, wrestlers, titles)
     by_id = {w.id: w for w in wrestlers}
 
     out_divisions = []

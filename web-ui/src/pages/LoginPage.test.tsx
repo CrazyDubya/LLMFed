@@ -205,4 +205,53 @@ describe('LoginPage', () => {
     await screen.findByText('Setup Page');
     expect(sent[0]).not.toHaveProperty('signup_code');
   });
+  it('picks a new password from a reset link and signs in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      expect(url).toBe('/game/auth/password/reset');
+      sent.push(JSON.parse(String(options?.body)));
+      return sent.length === 1
+        ? Response.json({ message: 'That code has been used or has run out. Ask for a new one.' }, { status: 400 })
+        : Response.json({ access_token: 'access', refresh_token: 'refresh', user: { id: 'u1', username: 'stephen' } });
+    }));
+    render(
+      <MemoryRouter initialEntries={['/login#reset=abc.def']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/setup" element={<p>Signed in</p>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const resetCodeInput = screen.getByLabelText<HTMLInputElement>('Reset code');
+    const newPasswordInput = screen.getByLabelText('New password');
+    expect(resetCodeInput.value).toBe('abc.def');
+    expect(resetCodeInput.getAttribute('aria-label')).toBeNull();
+    expect(newPasswordInput.getAttribute('aria-label')).toBeNull();
+    expect(newPasswordInput.getAttribute('autocomplete')).toBe('new-password');
+    expect(screen.getByText('Reset code', { selector: 'label' }).getAttribute('for')).toBe(resetCodeInput.id);
+    expect(screen.getByText('New password', { selector: 'label' }).getAttribute('for')).toBe(newPasswordInput.id);
+    expect(screen.queryByLabelText('Username')).toBeNull();
+
+    const modeGroup = screen.getByRole('group', { name: 'Authentication mode' });
+    expect(within(modeGroup).getByRole('button', { name: 'Login' }).getAttribute('aria-pressed')).toBe('false');
+    expect(within(modeGroup).getByRole('button', { name: 'Register' }).getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.change(newPasswordInput, { target: { value: 'long-enough-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sign in' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Ask for a new one');
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sign in' }));
+    await screen.findByText('Signed in');
+    expect(sent[1]).toEqual({ code: 'abc.def', new_password: 'long-enough-2' });
+    expect(localStorage.getItem('token')).toBe('access');
+  });
+
+  it('offers the reset form to somebody who forgot their password', () => {
+    serveSignup(false);
+    render(<MemoryRouter initialEntries={['/login']}><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    expect(screen.getByLabelText('Reset code')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+    expect(screen.getByLabelText('Username')).toBeTruthy();
+  });
 });
