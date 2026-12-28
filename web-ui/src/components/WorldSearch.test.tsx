@@ -61,3 +61,12 @@ it('focuses the box when you press slash outside a field, and Escape clears it',
   expect(input.value).toBe('');
   expect(screen.queryAllByTestId('search-result')).toHaveLength(0);
 });
+
+it('shows press stories from the archive', async () => {
+  vi.spyOn(api, 'searchWorld').mockResolvedValue({ ...view, results: [
+    { kind: 'press', id: 'n1', label: 'Storm retains in a classic', detail: '2026-06-20 · Ringside', path: null },
+  ] });
+  setup();
+  await typeAndWait('storm');
+  expect(screen.getByTestId('search-result').textContent).toBe('Storm retains in a classicPress · 2026-06-20 · Ringside');
+});

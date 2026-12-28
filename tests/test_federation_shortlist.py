@@ -69,6 +69,11 @@ async def scouting(tmp_path, monkeypatch):
     engine.dispose()
 
 
+def _basic(rows):
+    """The shortlist without its scouting report, which test_scouting_uncertainty covers."""
+    keys = ("wrestler_id", "wrestler_name", "status", "signed_federation_name")
+    return [{k: row[k] for k in keys} for row in rows]
+
 def test_shortlist_is_shared_but_isolated_by_federation_and_world(scouting):
     client, _ = scouting
     for _ in range(2):
@@ -76,9 +81,10 @@ def test_shortlist_is_shared_but_isolated_by_federation_and_world(scouting):
         assert res.status_code == 204, res.text
     board = client.get(HOME, headers=auth("co-promoter"))
     assert board.status_code == 200, board.text
-    assert board.json() == [
+    assert _basic(board.json()) == [
         {"wrestler_id": "prospect", "wrestler_name": "Nova Reyes", "status": "free_agent", "signed_federation_name": None},
     ]
+    assert board.json()[0]["scout_level"] == 0 and board.json()[0]["report"]["exact"] is False
     res = client.get("/game/federations/away-fed/scouting-shortlist", headers=auth("promoter"))
     assert res.status_code == 200, res.text
     assert res.json() == []
@@ -103,7 +109,7 @@ def test_shortlisted_prospect_remains_when_rival_signs(scouting):
     with sessions.begin() as db:
         db.add(ContractDB(world_id="home", federation_id="rival-fed", wrestler_id="prospect", start_date="2026-01-01"))
     assert client.get("/game/worlds/home/free-agents", headers=auth("promoter")).json() == []
-    assert client.get(HOME, headers=auth("promoter")).json() == [
+    assert _basic(client.get(HOME, headers=auth("promoter")).json()) == [
         {"wrestler_id": "prospect", "wrestler_name": "Nova Reyes", "status": "signed",
          "signed_federation_name": "Iron Circuit"},
     ]

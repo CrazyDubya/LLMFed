@@ -73,7 +73,7 @@ def test_nominees_come_from_the_years_work_and_naming_is_idempotent(db, world):
     _run_show(db, w, fed, roster)
     made = season.nominate(db, w, w.current_game_date)
     cats = {a.category for a in made}
-    assert {"wrestler", "match", "show", "promotion"} <= cats
+    assert {"match", "show", "promotion"} <= cats and cats & {"wrestler_men", "wrestler_women"}
     match_award = next(a for a in made if a.category == "match")
     assert 1 <= len(match_award.nominees) <= season.NOMINEES
     assert all(" vs " in n["label"] for n in match_award.nominees)
@@ -89,7 +89,7 @@ def test_writers_and_fans_decide_when_nobody_votes(db, world):
     for a in done:
         assert all(row["people"] == 0 for row in a.tally.values())
     lines = season.award_lines(done)
-    assert lines[0].startswith("Wrestler of the Year: ")
+    assert lines[0].split(": ")[0] in ("Men's Wrestler of the Year", "Women's Wrestler of the Year")
 
 
 def test_the_people_can_swing_an_award(db, world):
@@ -195,7 +195,7 @@ def test_ticker_names_nominees_on_dec_1_and_announces_on_dec_31(db, world):
     db.commit()
     result = WorldTicker(db, w.id).tick(1)
     events = [e for day in result["day_results"] for e in day["events"]]
-    assert any(e.startswith("AWARD: Wrestler of the Year: ") for e in events)
+    assert any(e.startswith("AWARD: ") and "s Wrestler of the Year: " in e for e in events)
     assert any(e.startswith("AWARD: Match of the Year: ") for e in events)
     assert db.query(SeasonAwardDB).filter_by(world_id=w.id, year=year, status="nominated").count() == 0
 

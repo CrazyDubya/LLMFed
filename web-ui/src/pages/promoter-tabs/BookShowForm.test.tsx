@@ -127,3 +127,12 @@ it('says what a market remembers of the last show there', async () => {
   expect(note.textContent).toContain('Fall Brawl (4.5 stars, 14 days ago)');
   expect(note.textContent).toContain('easier to fill, about 5% of the room');
 });
+
+it('warns when a market already has too many shows this month', async () => {
+  renderForm(() => Response.json([{ ...markets[0], saturation: {
+    region: 'Midwest', shows: 7, free: 4, fill_change: -0.09 } }]));
+  const market = await screen.findByLabelText('Market');
+  fireEvent.change(market, { target: { value: 'Midwest' } });
+  expect((await screen.findByTestId('market-saturation')).textContent)
+    .toBe('7 shows in Midwest in the last 30 days: the crowd is stretched, about 9% of the room harder to fill.');
+});

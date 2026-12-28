@@ -6,11 +6,13 @@ and the match simulation engine.  Includes ``simulate_match_from_db`` (the
 main entry point used by world_ticker) and ``_generate_post_match_angle``.
 """
 
+from game_service import card_spot, lookups
 from game_service.divisions import PRONOUNS
 import random
 import logging
 from typing import Optional, Dict, Any
 
+from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -96,11 +98,7 @@ def simulate_match_from_db(
     # Fetch each participant's wrestler row once and reuse it below, rather
     # than re-querying per wrestler for the body-modifier precompute and
     # again while building participant states.
-    wrestlers_by_id = {
-        w.id: w for w in db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_([p.wrestler_id for p in participants_db]),
-        ).all()
-    }
+    wrestlers_by_id = lookups.by_ids(db, GameWrestlerDB, (p.wrestler_id for p in participants_db))
 
     # Body-weight modifiers are pairwise (attacker vs. defender), so they're
     # only well-defined for a two-person match — precompute both sides here.
@@ -115,11 +113,15 @@ def simulate_match_from_db(
 
     interference_map = getattr(match, "_manager_interference", {})
 
+    from game_service import moveset_service, ring_service
+    changed_moves = moveset_service.chosen(db, match.world_id)
+    ring_mods = ring_service.multipliers(getattr(match, "_ring", None))  # the ring the show put up
+
     # Build participant states with morale modifier
     participant_states = []
     for p in participants_db:
         wrestler = wrestlers_by_id.get(p.wrestler_id)
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == p.wrestler_id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=p.wrestler_id)
 
         if not wrestler or not stats:
             continue
@@ -176,7 +178,12 @@ def simulate_match_from_db(
             signature_moves=sig_moves,
             charisma_style=charisma_style,
             pronouns=PRONOUNS.get(getattr(wrestler, "gender", None) or "male", "he/him"),
+            weight_kg=wrestler.weight_kg or 100,
+            height_cm=wrestler.height_cm or 185,
+            moves=moveset_service.of(wrestler.id, stats, changed_moves),
         )
+        for name, times in ring_mods.items():
+            state.stats[name] = int(state.stats[name] * times)
         participant_states.append(state)
 
     if len(participant_states) < 2:
@@ -190,6 +197,14 @@ def simulate_match_from_db(
         if holder_id is not None and all(p.wrestler_id != holder_id for p in participant_states):
             match.is_title_match = False
             match.championship_id = None
+
+    # Filmed off site: settled on its story, with no ring, crowd or referee (game_service.cinematic_service).
+    if (match.notes or {}).get("cinematic"):
+        from game_service import cinematic_service
+        from models.show_models import ShowDB as _FilmShow, ShowSegmentDB as _FilmSegment
+        film_show = db.query(_FilmShow).join(_FilmSegment, _FilmSegment.show_id == _FilmShow.id).filter(
+            _FilmSegment.match_id == match.id).first()
+        return cinematic_service.film(db, match, participants_db, film_show)
 
     # Determine card position (may be set by world ticker, fallback to heuristic)
     card_position = getattr(match, "card_position", None) or "midcard"
@@ -289,12 +304,9 @@ def simulate_match_from_db(
     # (matches have no direct show_id — reached via the booking segment).
     venue_capacity = None
     try:
-        from models.show_models import ShowSegmentDB, ShowDB
-        segment = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
-        if segment:
-            show = db.query(ShowDB).filter(ShowDB.id == segment.show_id).first()
-            if show:
-                venue_capacity = show.capacity
+        show = card_spot.show_of(db, match)
+        if show:
+            venue_capacity = show.capacity
     except Exception:
         pass  # Venue lookup is optional — falls back to the momentum approximation
 
@@ -302,10 +314,8 @@ def simulate_match_from_db(
     referee_trait = referee_name = None
     try:
         from game_service import referee_service
-        from models.show_models import ShowDB as _Show, ShowSegmentDB as _Segment
-        segment_for_ref = db.query(_Segment).filter(_Segment.match_id == match.id).first()
-        show_for_ref = db.get(_Show, segment_for_ref.show_id) if segment_for_ref else None
-        ref = referee_service.for_match(db, match, show_for_ref,
+        segment_for_ref = card_spot.segment_of(db, match)
+        ref = referee_service.for_match(db, match, card_spot.show_of(db, match),
                                         segment_for_ref.position if segment_for_ref else None)
         referee_trait = ref.trait if ref else None
         referee_name = ref.name if ref else None
@@ -327,6 +337,7 @@ def simulate_match_from_db(
         title_prestige=_title_prestige(db, match),
         story_stakes=_story_stakes(db, match, participant_states),
         referee_trait=referee_trait,
+        guest=getattr(match, "_guest", None),
     )
     simulator._trust_penalty = trust_penalty
 
@@ -422,19 +433,19 @@ def simulate_match_from_db(
     if result.order:
         match.notes = {**(match.notes or {}), "order": result.order}
 
-    # Persist individual match events
-    for spot in result.spots:
-        db.add(MatchEventDB(
-            match_id=match.id,
-            tick=spot.tick,
-            acting_wrestler_id=spot.attacker_id,
-            target_wrestler_id=spot.defender_id,
-            event_type=spot.move_type,
-            description=spot.description,
-            crowd_reaction=spot.crowd_reaction,
-            heat_change=spot.heat_change,
-            damage=spot.damage,
-        ))
+    # Persist individual match events: a hundred or more small rows, written in one statement
+    if result.spots:
+        db.execute(insert(MatchEventDB.__table__), [{
+            "match_id": match.id,
+            "tick": spot.tick,
+            "acting_wrestler_id": spot.attacker_id,
+            "target_wrestler_id": spot.defender_id,
+            "event_type": spot.move_type,
+            "description": spot.description,
+            "crowd_reaction": spot.crowd_reaction,
+            "heat_change": spot.heat_change,
+            "damage": spot.damage,
+        } for spot in result.spots])
 
     # Credit the winner, and in a tag match the winner's partner too
     winner = next((p for p in participants_db if p.wrestler_id == result.winner_id), None)
@@ -456,20 +467,20 @@ def simulate_match_from_db(
             # Injury risk check
             if p_state.health < INJURY_HEALTH_THRESHOLD:
                 injury_prone = DEFAULT_INJURY_PRONE
-                s = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == wrestler.id
-                ).first()
+                s = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
                 if s:
                     injury_prone = s.injury_prone
                 from game_service import injuries
-                risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition)
-                if random.random() < risk:
-                    weeks = random.randint(2, 12)
+                from models.game_models import WorldDB
+                risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition) \
+                    * injuries.law_risk(db.get(WorldDB, match.world_id) if match.world_id else None)
+                if random.random() < risk and not doctor_steps_in(match, wrestler):
+                    weeks = injuries.weeks_out()
                     # Use the match's actual game date for return date calculation
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
                         from models.game_models import WorldDB
-                        world = db.query(WorldDB).filter(WorldDB.id == match.world_id).first()
+                        world = lookups.by_id(db, WorldDB, match.world_id)
                         if world:
                             match_date = world.current_game_date
                     if not match_date:
@@ -484,6 +495,19 @@ def simulate_match_from_db(
     )
 
     return result
+
+
+DOCTOR_CONDITION = 10
+
+
+def doctor_steps_in(match: MatchDB, wrestler: GameWrestlerDB) -> bool:
+    """With the doctor at ringside (a live call), someone about to be injured is only worn down."""
+    saves = getattr(match, "_doctor_saves", None)
+    if saves is None:
+        return False
+    saves.append(wrestler.id)
+    wrestler.condition = max(0, (wrestler.condition or 0) - DOCTOR_CONDITION)
+    return True
 
 
 def _generate_post_match_angle(
@@ -507,6 +531,10 @@ def _generate_post_match_angle(
         if not loser_id:
             return None
 
+        if db.query(StableMemberDB.id).filter(
+                StableMemberDB.wrestler_id.in_((result.winner_id, loser_id)), StableMemberDB.is_active).first() is None:
+            return None  # neither has anyone to run in for them
+
         # Check if winner is in a heel stable — faction beatdown chance
         winner_member = db.query(StableMemberDB).filter_by(
             wrestler_id=result.winner_id, is_active=True
@@ -526,7 +554,7 @@ def _generate_post_match_angle(
                         GameWrestlerDB.id.in_(attacker_ids[:2])
                     ).all()
                     attacker_names = " & ".join(a.name for a in attackers)
-                    victim = db.query(GameWrestlerDB).filter_by(id=loser_id).first()
+                    victim = lookups.by_id(db, GameWrestlerDB, loser_id)
                     desc = random.choice(POST_MATCH_ATTACK).format(
                         attackers=f"{stable.name} ({attacker_names})",
                         victim=victim.name if victim else "the loser"
@@ -607,17 +635,13 @@ def _title_prestige(db, match):
 def _read_crowd(db, match, wrestlers_by_id, participants_db, game_date):
     """The crowd's read of a match, from the show it is on. None off a show."""
     from core_engine import crowd as crowd_mod
-    from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = card_spot.segment_of(db, match)
     if seg is None:
         return None
-    show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    show = card_spot.show_of(db, match)
     people = [wrestlers_by_id[p.wrestler_id] for p in participants_db if p.wrestler_id in wrestlers_by_id]
     return crowd_mod.read(
         db, match, people, show,
-        is_main_event=bool(last and last[0] == seg.position),
+        is_main_event=card_spot.is_main_event(db, match, seg),
         game_date=game_date or (show.game_date if show else None),
     )

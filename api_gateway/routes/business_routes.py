@@ -23,8 +23,9 @@ class BusinessLevers(BaseModel):
 
 
 class TvMove(BaseModel):
-    move: str = Field(pattern=r"^(open|counter|accept|walk)$")
+    move: str = Field(pattern=r"^(open|counter|play|accept|walk)$")
     ask: Optional[float] = Field(default=None, gt=0, le=10_000_000)
+    network: Optional[str] = Field(default=None, max_length=60)  # which bidder; the best offer if left out
 
 
 class SponsorMove(BaseModel):
@@ -72,7 +73,7 @@ def api_set_levers(federation_id: str, data: BusinessLevers, current_user: Token
 @router.post("/federations/{federation_id}/business/tv")
 def api_tv(federation_id: str, data: TvMove, current_user: TokenData = Depends(get_current_user),
            db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    """Open talks with a network, counter its offer, accept it, or walk away."""
+    """Open talks with a network, counter an offer, play networks off, accept one, or walk away."""
     world, fed = _office(db, current_user, federation_id)
 
     def move():
@@ -82,9 +83,11 @@ def api_tv(federation_id: str, data: TvMove, current_user: TokenData = Depends(g
         if data.move == "counter":
             if data.ask is None:
                 raise ValueError("Say what you're asking for.")
-            return business_office.counter(db, world, fed, data.ask)
+            return business_office.counter(db, world, fed, data.ask, data.network)
+        if data.move == "play":
+            return business_office.play_off(db, world, fed)
         if data.move == "accept":
-            return business_office.accept(db, world, fed)
+            return business_office.accept(db, world, fed, data.network)
         return business_office.walk(db, world, fed)
 
     return _act(db, world, fed, move)

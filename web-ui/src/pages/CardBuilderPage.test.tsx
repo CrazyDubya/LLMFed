@@ -206,7 +206,7 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(cardRequests()).toHaveLength(1);
   await act(async () => finishRemoval());
   expect(cardRequests()).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form') && !path.includes('/road-agents'))).toHaveLength(2);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/game/federations/fed/form')).toHaveLength(1);
   expect(screen.queryByText('Main event bout')).toBeNull();
   expect(removePromo.disabled).toBe(false);
@@ -830,4 +830,39 @@ it('puts a match on a pay-per-view kickoff', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: /Kickoff pre-show/ }));
   fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
   expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({ kickoff: true }));
+});
+
+it('lets the promoter pick who referees the match', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/referees': { federation_id: 'fed', referees: [
+        { id: 'r1', name: 'Earl Davis', trait: 'strict', label: 'Strict', active: true, matches: 12 },
+        { id: 'r2', name: 'Tim Rios', trait: 'lenient', label: 'Lenient', active: false, matches: 3 },
+      ] },
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  expect(screen.queryByRole('combobox', { name: 'Referee' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  const picker = await screen.findByRole('combobox', { name: 'Referee' });
+  expect([...picker.querySelectorAll('option')].map(o => o.textContent))
+    .toEqual(['Whoever is on the rota', 'Earl Davis (Strict)']);
+  fireEvent.change(picker, { target: { value: 'r1' } });
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch.mock.calls[0][0].referee_id).toBe('r1');
 });

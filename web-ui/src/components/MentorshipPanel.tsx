@@ -42,11 +42,14 @@ export default function MentorshipPanel({ federationId, dayKey }: MentorshipPane
   }
 
   if (!view || (view.pairs.length === 0 && (view.mentors.length === 0 || view.rookies.length === 0))) return null;
+  const levels = view.rookies.find(r => r.id === protegeId)?.levels;
+  // The veteran's best skill that this rookie can still learn from them
+  const lesson = levels && view.mentors.find(m => m.id === mentorId)?.teaches.find(t => (levels[t.skill] ?? 50) < t.cap);
   return (
     <section className="bg-panel rounded-lg border border-gray-800 p-4 space-y-2" aria-labelledby="mentorship-heading">
       <h3 id="mentorship-heading" className="text-sm font-semibold text-amber-300">Mentorships</h3>
       <p className="text-xs text-gray-400">
-        A veteran raises a rookie&apos;s psychology by one each week, up to five below their own (never above {view.cap}).
+        A veteran teaches a rookie what they do best: one point a week, up to five below their own (never above {view.cap}).
       </p>
       {view.pairs.length > 0 && (
         <ul className="text-sm space-y-1">
@@ -54,7 +57,7 @@ export default function MentorshipPanel({ federationId, dayKey }: MentorshipPane
             <li key={p.id} className="flex items-center justify-between gap-2" data-testid="mentorship-row">
               <span className="text-gray-100">
                 {p.mentor} teaching {p.protege}
-                <span className="text-xs text-gray-400"> · psychology {p.psychology ?? '?'} of {p.cap}</span>
+                <span className="text-xs text-gray-400"> · {p.skill_name} {p.level} of {p.cap}</span>
               </span>
               <button type="button" disabled={busy} className="text-xs text-red-300 underline"
                 onClick={() => void act(() => api.endMentorship(federationId, p.id))}>
@@ -71,7 +74,7 @@ export default function MentorshipPanel({ federationId, dayKey }: MentorshipPane
             <select value={mentorId} disabled={busy} onChange={e => setMentorId(e.target.value)}
               className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100">
               <option value="">Choose…</option>
-              {view.mentors.map(m => <option key={m.id} value={m.id}>{m.name} ({m.psychology})</option>)}
+              {view.mentors.map(m => <option key={m.id} value={m.id}>{m.name} ({m.teaches[0].name} {m.teaches[0].level})</option>)}
             </select>
           </label>
           <label className="space-y-1 text-gray-300">
@@ -79,15 +82,21 @@ export default function MentorshipPanel({ federationId, dayKey }: MentorshipPane
             <select value={protegeId} disabled={busy} onChange={e => setProtegeId(e.target.value)}
               className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100">
               <option value="">Choose…</option>
-              {view.rookies.map(r => <option key={r.id} value={r.id}>{r.name} ({r.psychology ?? '?'})</option>)}
+              {view.rookies.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </label>
-          <button type="button" disabled={busy || !mentorId || !protegeId}
+          <button type="button" disabled={busy || !lesson}
             className="rounded bg-amber-600 px-3 py-1 text-white disabled:bg-gray-700"
             onClick={() => void act(() => api.startMentorship(federationId, mentorId, protegeId))}>
             Start mentorship
           </button>
         </div>
+      )}
+      {levels && mentorId && (
+        <p className="text-xs text-gray-400">
+          {lesson ? `They would work on ${lesson.name}, from ${levels[lesson.skill] ?? 50} up to ${lesson.cap}.`
+            : 'This rookie has nothing left to learn from them.'}
+        </p>
       )}
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </section>

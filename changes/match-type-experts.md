@@ -1,0 +1,1 @@
+- **Cage and ladder experts actually grow:** wrestlers get better at a gimmick match by working it, but only when its stipulation text was on a short list, and "Steel Cage" wasn't. The match type counts now too, so a cage, ladder, tables or last man standing match teaches its skill however you booked it.

@@ -88,3 +88,49 @@ def listing(db: Session, fed: GameFederationDB) -> Dict:
     return {"federation_id": fed.id, "referees": [
         {"id": r.id, "name": r.name, "trait": r.trait, "label": referees.LABELS.get(r.trait, r.trait),
          "active": bool(r.is_active), "matches": int(worked.get(r.id, 0))} for r in refs]}
+
+
+def assign(db: Session, match: MatchDB, federation_id: str, referee_id: str) -> RefereeDB:
+    """A promoter picks who referees a match: one of their own active referees."""
+    ref = db.get(RefereeDB, referee_id)
+    if ref is None or ref.federation_id != federation_id:
+        raise ValueError("That referee doesn't work for your promotion")
+    if not ref.is_active:
+        raise ValueError(f"{ref.name} isn't working shows right now")
+    match.referee_id = ref.id
+    return ref
+
+
+def _experience(db: Session, refs: List[RefereeDB]) -> Dict[str, int]:
+    if not refs:
+        return {}
+    return dict(db.query(MatchDB.referee_id, func.count()).filter(
+        MatchDB.referee_id.in_([r.id for r in refs]), MatchDB.is_completed.is_(True))
+        .group_by(MatchDB.referee_id).all())
+
+
+def assign_by_importance(db: Session, show: ShowDB, matches: List[MatchDB]) -> List[str]:
+    """An AI booker puts its most experienced referees on the matches that matter.
+
+    ``matches`` is the card in running order. The main event and title
+    matches, most important first, get the active referees who have worked
+    the most matches (ties by name); the rest keep the usual pick. A match
+    that already has a referee is left alone. Returns the names assigned.
+    """
+    fed = db.get(GameFederationDB, show.federation_id)
+    if fed is None or not matches:
+        return []
+    active = [r for r in ensure_roster(db, fed) if r.is_active]
+    if not active:
+        return []
+    worked = _experience(db, active)
+    ranked = sorted(active, key=lambda r: (-worked.get(r.id, 0), r.name))
+    main = matches[-1]
+    important = [main] + [m for m in reversed(matches[:-1]) if m.is_title_match]
+    names = []
+    for match, ref in zip(important, ranked):
+        if match.referee_id:
+            continue
+        match.referee_id = ref.id
+        names.append(ref.name)
+    return names

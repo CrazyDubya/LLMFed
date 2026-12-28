@@ -128,6 +128,25 @@ def test_loser_leaves_town_for_thirty_days_and_drops_their_title(db):
         injuries.rush_back(db, db.get(WorldDB, "w"), brute, lambda *a: None)
 
 
+def test_leaving_town_only_vacates_the_hosting_promotions_titles(db):
+    match = _seed(db)
+    db.add(GameFederationDB(id="g", world_id="w", name="Other Fed"))
+    db.add_all([
+        ChampionshipDB(id="t", world_id="w", federation_id="f", name="TV Title", current_holder_id="brute",
+                       current_reign_start="2026-03-01"),
+        ChampionshipDB(id="u", world_id="w", federation_id="g", name="Other Belt", current_holder_id="brute",
+                       current_reign_start="2026-03-01"),
+    ])
+    db.add_all([ChampionshipHistoryDB(championship_id="t", wrestler_id="brute", reign_start="2026-03-01"),
+                ChampionshipHistoryDB(championship_id="u", wrestler_id="brute", reign_start="2026-03-01")])
+    stakes_service.attach(db, match, "loser_leaves_town")
+    _finish(db, match)
+    assert db.get(ChampionshipDB, "t").current_holder_id is None
+    assert db.get(ChampionshipDB, "u").current_holder_id == "brute"
+    assert db.query(ChampionshipHistoryDB).filter_by(championship_id="u", reign_end=None).count() == 1
+    assert "Other Belt" not in stakes_service.stakes_of(match)["result"]
+
+
 def test_back_in_town_comes_with_a_pop_and_full_condition(db):
     match = _seed(db)
     stakes_service.attach(db, match, "loser_leaves_town")

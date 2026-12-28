@@ -15,7 +15,9 @@ from typing import Callable
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from game_service import asking_price, lookups
 from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
@@ -82,10 +84,11 @@ def get_active_contract(db: Session, wrestler_id: str, world_id: str = None):
     return query.first()
 
 
-def get_signing_salary(data: dict) -> float:
+def get_signing_salary(data: dict, asking: float = 0.0) -> float:
+    """The weekly pay a signing offers. Without one, it's what the wrestler asks for."""
     error = "salary_weekly must be a finite, non-negative number"
     try:
-        salary = float(data.get("salary_weekly", 1000))
+        salary = float(data["salary_weekly"]) if data.get("salary_weekly") is not None else asking
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(error) from exc
     if not math.isfinite(salary) or salary < 0:
@@ -184,6 +187,16 @@ class PlayerActionHandler:
                 raise ValueError(f"{label} not found in this world")
             entities[field] = targets
 
+        from game_service import manager_career_service
+        for target in entities.get("manager_id", []) + entities.get("bond_id", []):
+            if manager_career_service.player_of(self.db, getattr(target, "manager_id", target.id)):
+                raise ValueError("Somebody plays that manager; they pick their own clients")
+
+        # A signing that can't happen is refused before the destination is checked.
+        if action.action_type == "sign_wrestler":
+            for wrestler in entities.get("wrestler_id", []):
+                self._check_signing(wrestler, data)
+
         # Calls without a player are also used by trusted in-process services.
         if player is None:
             return
@@ -192,11 +205,6 @@ class PlayerActionHandler:
             if player.player_type != "wrestler" or player.wrestler_id != wrestler_id:
                 raise ValueError("You do not control this wrestler")
         else:
-            # Preserve duplicate-signing rejection before checking the destination.
-            if action.action_type == "sign_wrestler" and get_active_contract(
-                self.db, data.get("wrestler_id"),
-            ):
-                raise ValueError("Wrestler already under contract")
             federation_ids = set()
             roster_ids = set()
             for field, targets in entities.items():
@@ -256,11 +264,20 @@ class PlayerActionHandler:
 
     # ---- individual action handlers ------------------------------
 
+    def _check_signing(self, wrestler: GameWrestlerDB, data: dict) -> float:
+        """The agreed weekly pay, or a ValueError with why this free agent won't sign."""
+        salary = get_signing_salary(data, asking_price.of(wrestler))
+        if get_active_contract(self.db, wrestler.id) is not None:
+            raise ValueError("Wrestler already under contract")
+        reason = asking_price.refusal(wrestler, salary)
+        if reason:
+            raise ValueError(reason)
+        return salary
+
     def _action_sign_wrestler(self, data: dict) -> dict:
         """Promoter signs a free agent."""
         wrestler_id = data.get("wrestler_id")
         federation_id = data.get("federation_id")
-        salary = get_signing_salary(data)
 
         wrestler = self.db.query(GameWrestlerDB).filter(
             GameWrestlerDB.id == wrestler_id,
@@ -269,15 +286,15 @@ class PlayerActionHandler:
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        # Check not already signed
-        active_contract = get_active_contract(self.db, wrestler_id)
-        if active_contract:
-            raise ValueError("Wrestler already under contract")
+        salary = self._check_signing(wrestler, data)
 
         federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
         if not federation:
             raise ValueError("Federation not found in this world")
-        from game_service import league_rules
+        from game_service import league_rules, sealed_bid_service
+        night = sealed_bid_service.on_the_block(self.db, self.world.id, wrestler_id)
+        if night:
+            raise ValueError(f"{wrestler.name} goes to a sealed-bid night on {night['night']}. Hand in a bid instead.")
         league_rules.check(self.db, self.world, federation_id, add_wrestlers=1, add_salary=salary)
 
         contract = ContractDB(
@@ -354,9 +371,7 @@ class PlayerActionHandler:
         setattr(stats, stat_name, new_val)
 
         # Training fatigues the wrestler slightly
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if wrestler:
             wrestler.condition = max(0, wrestler.condition - random.randint(2, 5))
 
@@ -368,15 +383,11 @@ class PlayerActionHandler:
         target_id = data.get("target_wrestler_id")
         direction = data.get("direction", "")
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = lookups.one(self.db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
         # Promo quality based on charisma + mic skill
         charisma = stats.charisma if stats else 50
@@ -396,7 +407,7 @@ class PlayerActionHandler:
 
         old_pop = wrestler.popularity
         wrestler.popularity = min(100, wrestler.popularity + pop_gain)
-        wrestler.morale = min(100, (wrestler.morale or 50) + 2)
+        wrestler.morale = min(100, unless_none(wrestler.morale, 50) + 2)
 
         result = {
             "quality": quality,
@@ -436,9 +447,7 @@ class PlayerActionHandler:
         Cooldown: 1 request per game week (7 ticks).
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -530,9 +539,7 @@ class PlayerActionHandler:
         Can spark a storyline if player popularity > 40.
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -634,7 +641,7 @@ class PlayerActionHandler:
             game_date=self.world.current_game_date,
             commit=False,
         )
-        wrestler = self.db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+        wrestler = lookups.by_id(self.db, GameWrestlerDB, wrestler_id)
         return {"member_id": member.id, "role": member.role,
                 "wrestler_name": wrestler.name if wrestler else wrestler_id}
 
@@ -661,7 +668,7 @@ class PlayerActionHandler:
         if not stable_id:
             raise ValueError("stable_id required")
         from models.game_models import StableDB
-        stable = self.db.query(StableDB).filter_by(id=stable_id).first()
+        stable = lookups.by_id(self.db, StableDB, stable_id)
         if not stable:
             raise ValueError("Stable not found")
         stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
@@ -743,7 +750,7 @@ class PlayerActionHandler:
         storyline_id = data.get("storyline_id")
         if not storyline_id:
             raise ValueError("storyline_id required")
-        storyline = self.db.query(StorylineDB).filter_by(id=storyline_id).first()
+        storyline = lookups.by_id(self.db, StorylineDB, storyline_id)
         if not storyline:
             raise ValueError("Storyline not found")
 

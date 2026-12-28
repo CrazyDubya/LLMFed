@@ -1,0 +1,1 @@
+- **Film a match off site.** Pick a story and a place, from a scrapyard at night to a chase all over town, and the match is rated on how well the story fits the people in it. Nobody gets hurt and the crowd watches on a screen. It wears out fast if you do it often.

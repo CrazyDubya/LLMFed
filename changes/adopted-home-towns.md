@@ -1,0 +1,1 @@
+- **Adopted home towns.** A wrestler who keeps having great matches in one market is adopted by its crowd and greeted like a hometown star there. The booking form says who a crowd has taken in.

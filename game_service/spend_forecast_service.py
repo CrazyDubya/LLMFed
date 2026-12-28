@@ -30,7 +30,7 @@ from models.tape_models import LLMTapeDB
 
 # Calls a show tends to make per feature, and calls a day makes whatever runs.
 PER_SHOW: Dict[str, int] = {
-    "promo": 2, "match_finish": 5, "match_narrative": 5, "commentary": 5, "fan_review": 1,
+    "promo": 2, "match_finish": 5, "commentary": 5, "fan_review": 1,
     "post_match": 2, "press": 1, "hype_package": 1, "promo_judge": 1,
 }
 PER_DAY: Dict[str, int] = {

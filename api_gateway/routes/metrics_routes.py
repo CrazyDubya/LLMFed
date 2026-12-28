@@ -2,8 +2,8 @@
 Observability routes — metrics, LLM health, and match config.
 
 Endpoints:
-    GET /metrics           — system-wide metrics snapshot
-    GET /health/llm        — LLM provider health probe
+    GET /metrics           — system-wide metrics snapshot (admins)
+    GET /health/llm        — LLM provider health probe (admins)
     GET /match-profiles     — list available match simulation profiles
 """
 
@@ -13,7 +13,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends
 from api_gateway.dependencies import get_llm_dependency
-from api_gateway.security import TokenData, require_role
+from api_gateway.security import require_role
 from llm_abstraction.provider import LLMAbstraction
 
 logger = logging.getLogger(__name__)
@@ -24,12 +24,9 @@ router = APIRouter(tags=["monitoring"])
 # GET /metrics
 # -------------------------------------------------------------------------
 
-@router.get("/metrics", summary="System metrics snapshot")
-async def get_metrics(
-    current_user: TokenData = Depends(require_role("admin")),
-    llm: LLMAbstraction = Depends(get_llm_dependency),
-) -> Dict[str, Any]:
-    """Return a snapshot of runtime metrics for monitoring/alerting. Admin only."""
+@router.get("/metrics", summary="System metrics snapshot", dependencies=[Depends(require_role("admin"))])
+async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+    """Return a snapshot of runtime metrics for monitoring/alerting."""
     metrics: Dict[str, Any] = {"timestamp": time.time()}
 
     # LLM budget
@@ -74,14 +71,11 @@ async def get_metrics(
 # GET /health/llm
 # -------------------------------------------------------------------------
 
-@router.get("/health/llm", summary="LLM provider health probe")
-async def llm_health(
-    current_user: TokenData = Depends(require_role("admin")),
-    llm: LLMAbstraction = Depends(get_llm_dependency),
-) -> Dict[str, Any]:
-    """Probe the active LLM provider and return status + latency. Admin only.
+@router.get("/health/llm", summary="LLM provider health probe", dependencies=[Depends(require_role("admin"))])
+def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+    """Probe the active LLM provider and return status + latency.
 
-    Useful for operator dashboards and authenticated health checks.
+    For the server's admins. A load balancer's check is the open ``GET /health``.
     """
     result: Dict[str, Any] = {"status": "unknown", "provider": None}
     try:

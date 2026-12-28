@@ -2,14 +2,14 @@
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_world
+from api_gateway.route_guards import require_readable_world_dep
+from api_gateway.routes._common import rollback_value_error
 from api_gateway.security import TokenData, get_current_user
-from game_service import invite_service
 from game_service import pickem_service as pickem
 from models.game_models import WorldDB
 
@@ -20,29 +20,14 @@ class PickRequest(BaseModel):
     wrestler_id: str = Field(min_length=1, max_length=64)
 
 
-def _world(db: Session, user: TokenData, world_id: str) -> WorldDB:
-    """Players and watchers can play pick'em. Anyone else gets 404, as if the world weren't there."""
-    world = db.get(WorldDB, world_id)
-    if world is None or not (can_read_world(db, user, world_id)
-                             or invite_service.is_watching(db, world_id, user.user_id)):
-        raise HTTPException(status_code=404, detail="World not found")
-    return world
-
-
-def _fail(db: Session, e: ValueError) -> HTTPException:
-    db.rollback()
-    text = str(e)
-    return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
-
-
 @router.get("/worlds/{world_id}/pickem")
 def api_pickem_home(
     world_id: str,
+    _world: WorldDB = Depends(require_readable_world_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Shows open for picks and the world's leaderboard."""
-    _world(db, current_user, world_id)
     board = pickem.leaderboard(db, world_id, current_user.user_id)
     result = {"upcoming": pickem.upcoming(db, world_id, current_user.user_id), **board}
     db.commit()
@@ -53,14 +38,14 @@ def api_pickem_home(
 def api_pickem_card(
     world_id: str,
     show_id: str,
+    _world: WorldDB = Depends(require_readable_world_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    _world(db, current_user, world_id)
     try:
         result = pickem.card(db, world_id, show_id, current_user.user_id)
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     db.commit()
     return result
 
@@ -71,16 +56,16 @@ def api_make_pick(
     show_id: str,
     match_id: str,
     data: PickRequest,
+    _world: WorldDB = Depends(require_readable_world_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Call the winner of one match, or change your call, until the show runs."""
-    _world(db, current_user, world_id)
     try:
         pickem.make_pick(db, world_id, current_user.user_id, show_id, match_id, data.wrestler_id)
         result = pickem.card(db, world_id, show_id, current_user.user_id)
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     db.commit()
     return result
 
@@ -90,14 +75,14 @@ def api_clear_pick(
     world_id: str,
     show_id: str,
     match_id: str,
+    _world: WorldDB = Depends(require_readable_world_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Response:
     """Take back a call before the show runs. Clearing a pick you never made is fine too."""
-    _world(db, current_user, world_id)
     try:
         pickem.clear_pick(db, world_id, current_user.user_id, show_id, match_id)
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     db.commit()
     return Response(status_code=204)
