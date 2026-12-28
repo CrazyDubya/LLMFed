@@ -48,7 +48,10 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
 
   const trimmedBudget = budget.trim();
   const parsedBudget = trimmedBudget === '' ? null : Number(trimmedBudget);
-  const budgetValid = parsedBudget === null || (Number.isFinite(parsedBudget) && parsedBudget >= 0);
+  const most = report?.world_budget_max_usd ?? null;
+  const budgetValid = parsedBudget === null
+    ? most === null
+    : Number.isFinite(parsedBudget) && parsedBudget >= 0 && (most === null || parsedBudget <= most);
   const dirty = report !== null && (
     mode !== report.settings.mode || parsedBudget !== report.settings.daily_budget_usd
     || bigNights !== (report.settings.big_nights ?? 'yours')
@@ -148,15 +151,20 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
               inputMode="decimal"
               value={budget}
               onChange={e => { setBudget(e.target.value); setSavedNote(false); }}
-              placeholder="No daily cap"
+              max={most ?? undefined}
+              placeholder={most === null ? 'No daily cap' : undefined}
               aria-invalid={!budgetValid}
               aria-describedby={`llm-budget-help-${worldId}`}
               className={cx(inputClass, 'text-sm')}
             />
             <p id={`llm-budget-help-${worldId}`} className="text-xs text-gray-500 mt-1">
-              {budgetValid
-                ? 'Once reached, this world uses templates until midnight UTC. Leave empty for no cap.'
-                : 'Enter an amount of 0 or more, or leave it empty.'}
+              {most === null
+                ? budgetValid
+                  ? 'Once reached, this world uses templates until midnight UTC. Leave empty for no cap.'
+                  : 'Enter an amount of 0 or more, or leave it empty.'
+                : budgetValid
+                  ? `Once reached, this world uses templates until midnight UTC. A world here can spend up to ${formatUsd(most)} a day.`
+                  : `Enter an amount from 0 to ${most.toFixed(2)}.`}
             </p>
           </div>
 

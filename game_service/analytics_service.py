@@ -12,6 +12,8 @@ from typing import Dict, Any, List, Optional
 from sqlalchemy import Integer, case, cast, func
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+
 logger = logging.getLogger(__name__)
 
 
@@ -319,7 +321,7 @@ def world_summary(
     from models.show_models import ShowDB, MatchDB
     from models.social_models import StorylineDB
 
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = lookups.by_id(db, WorldDB, world_id)
     if not world:
         return {"error": "World not found"}
 
