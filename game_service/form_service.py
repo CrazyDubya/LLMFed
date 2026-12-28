@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from game_service.world_service import get_roster
@@ -24,18 +25,19 @@ def form_for(db: Session, wrestler_ids: Iterable[str]) -> Dict[str, Dict]:
     out: Dict[str, Dict] = {wid: {"results": [], "average": None} for wid in ids}
     if not ids:
         return out
-    rows = (db.query(MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner, MatchDB.id, MatchDB.match_rating)
+    latest_first = (ShowDB.game_date.desc(), ShowSegmentDB.position.desc(), MatchDB.id)
+    ranked = (db.query(MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner, MatchDB.id, MatchDB.match_rating,
+                       func.row_number().over(partition_by=MatchParticipantDB.wrestler_id,
+                                              order_by=latest_first).label("back"))
             .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(MatchParticipantDB.wrestler_id.in_(ids), MatchParticipantDB.role == "competitor",
                     MatchDB.is_completed.is_(True), ShowDB.is_completed.is_(True))
-            .order_by(ShowDB.game_date.desc(), ShowSegmentDB.position.desc(), MatchDB.id)
-            .all())
+            .subquery())
     picked: Dict[str, List] = {wid: [] for wid in ids}
-    for wid, won, mid, rating in rows:
-        if len(picked[wid]) < LAST:
-            picked[wid].append((mid, bool(won), rating))
+    for wid, won, mid, rating, _ in db.query(ranked).filter(ranked.c.back <= LAST).order_by(ranked.c.back):
+        picked[wid].append((mid, bool(won), rating))
     match_ids = {mid for lst in picked.values() for mid, _w, _r in lst}
     decided = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(
         MatchParticipantDB.match_id.in_(match_ids), MatchParticipantDB.is_winner.is_(True))} if match_ids else set()
