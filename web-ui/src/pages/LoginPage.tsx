@@ -13,11 +13,19 @@ function returnPath(state: unknown): string {
     : '/setup';
 }
 
+/** The code in a reset link, which sits after the # so it never reaches a server's log. */
+function codeInLink(hash: string): string {
+  return new URLSearchParams(hash.replace(/^#/, '')).get('reset') ?? '';
+}
+
 export default function LoginPage() {
-  const { login, register } = useAuth();
+  const { login, register, resetPassword } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [isRegister, setIsRegister] = useState(false);
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(() => (codeInLink(location.hash) ? 'reset' : 'login'));
+  const [resetCode, setResetCode] = useState(() => codeInLink(location.hash));
+  const isRegister = mode === 'register';
+  const isReset = mode === 'reset';
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,7 +45,9 @@ export default function LoginPage() {
     e.preventDefault();
     setError('');
     try {
-      if (isRegister) {
+      if (isReset) {
+        await resetPassword(resetCode, password);
+      } else if (isRegister) {
         await register(email, username, password, codeRequired ? signupCode : undefined);
       } else {
         await login(username, password);
@@ -46,6 +56,12 @@ export default function LoginPage() {
     } catch (err) {
       setError(getErrorMessage(err));
     }
+  };
+
+  const show = (next: typeof mode) => {
+    setMode(next);
+    setPassword('');
+    setError('');
   };
 
   return (
@@ -59,13 +75,13 @@ export default function LoginPage() {
         <div className="bg-panel rounded-lg p-6 border border-gray-800">
           <div className="flex mb-6">
             <button
-              onClick={() => setIsRegister(false)}
-              className={`flex-1 py-2 text-center rounded-l ${!isRegister ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-400'}`}
+              onClick={() => show('login')}
+              className={`flex-1 py-2 text-center rounded-l ${mode === 'login' ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-400'}`}
             >
               Login
             </button>
             <button
-              onClick={() => setIsRegister(true)}
+              onClick={() => show('register')}
               className={`flex-1 py-2 text-center rounded-r ${isRegister ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-400'}`}
             >
               Register
@@ -84,19 +100,39 @@ export default function LoginPage() {
                 required
               />
             )}
-            <input
-              type="text"
-              aria-label="Username"
+            {isReset ? (
+              <>
+                <p className="text-sm text-gray-400">
+                  Ask the person who runs this server for a reset code. It works once, for a day.
+                </p>
+                <input
+                  type="text"
+                  aria-label="Reset code"
+                  placeholder="Reset code"
+                  autoComplete="off"
+                  value={resetCode}
+                  onChange={e => setResetCode(e.target.value)}
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                  required
+                />
+              </>
+            ) : (
+              <input
+                type="text"
+                aria-label="Username"
                 placeholder="Username"
-              value={username}
-              onChange={e => setUsername(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
-              required
-            />
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                required
+              />
+            )}
             <input
               type="password"
-              aria-label="Password"
-                placeholder="Password"
+              aria-label={isReset ? 'New password' : 'Password'}
+              placeholder={isReset ? 'New password, 8 characters or more' : 'Password'}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              minLength={isReset ? 8 : undefined}
               value={password}
               onChange={e => setPassword(e.target.value)}
               className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
@@ -116,8 +152,13 @@ export default function LoginPage() {
             )}
             {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
             <Button type="submit" variant="primary" size="lg">
-              {isRegister ? 'Create Account' : 'Sign In'}
+              {isReset ? 'Save and sign in' : isRegister ? 'Create Account' : 'Sign In'}
             </Button>
+            {mode === 'login' && (
+              <button type="button" onClick={() => show('reset')} className="w-full text-sm text-gray-400 hover:text-gray-200">
+                Forgot your password?
+              </button>
+            )}
           </form>
         </div>
       </div>

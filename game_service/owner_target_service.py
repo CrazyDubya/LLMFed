@@ -30,6 +30,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import GameFederationDB, OwnerTargetDB, ShowDB, WorldDB
 
 RATING, FILL, MONEY = "rating", "fill", "money"
@@ -102,7 +104,7 @@ def current(db: Session, fed: GameFederationDB, today: str) -> Optional[OwnerTar
     if not _player_run(fed) or not today:
         return None
     label, start, end = quarter_of(today)
-    row = db.query(OwnerTargetDB).filter_by(federation_id=fed.id, quarter=label).first()
+    row = lookups.one(db, OwnerTargetDB, federation_id=fed.id, quarter=label)
     if row is None:
         row = OwnerTargetDB(world_id=fed.world_id, federation_id=fed.id, quarter=label, starts_on=start,
                             ends_on=end, start_budget=float(fed.budget or 0), targets=_goals(db, fed, start))
@@ -130,7 +132,7 @@ def _actuals(db: Session, fed: GameFederationDB, row: OwnerTargetDB, through: st
 
 
 def bonus_per_target(fed: GameFederationDB) -> float:
-    return round(BONUS_PER_TARGET * max(0.5, (fed.prestige or 50) / 50.0), 2)
+    return round(BONUS_PER_TARGET * max(0.5, unless_none(fed.prestige, 50) / 50.0), 2)
 
 
 def _may_argue(db: Session, fed: GameFederationDB, row: OwnerTargetDB, today: str) -> bool:
@@ -197,7 +199,7 @@ def grade(db: Session, fed: GameFederationDB, row: OwnerTargetDB, game_date: str
     fed.budget = float(fed.budget or 0) + reward
     total = len(final["targets"])
     if len(met) == total:
-        fed.prestige = min(100, (fed.prestige or 50) + SWEEP_PRESTIGE)
+        fed.prestige = min(100, unless_none(fed.prestige, 50) + SWEEP_PRESTIGE)
         verdict = f"The board is delighted with {row.quarter}: every target met."
     elif not met or total - len(met) > 1:
         verdict = f"The board is unhappy with {row.quarter}: {len(met)} of {total} targets met."

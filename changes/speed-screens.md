@@ -1,0 +1,1 @@
+- **The dashboards load each panel once.** Panels that follow the game date wait for it, so opening the World screen makes 51 requests instead of 76.

@@ -15,6 +15,7 @@ from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, StorylineDB,
     StorylineParticipantDB, WorldDB, WorldNewsDB,
@@ -92,7 +93,7 @@ def tick(db: Session, world: WorldDB, game_date: str) -> Optional[Dict]:
         return None
     for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(winner["wrestler_ids"])):
         if w.is_active:
-            w.popularity = min(100, (w.popularity or 50) + POPULARITY)
+            w.popularity = min(100, unless_none(w.popularity, 50) + POPULARITY)
     chosen = dict((world.world_config or {}).get(CONFIG_KEY) or {})
     chosen[month] = {k: winner[k] for k in ("storyline_id", "name", "federation", "average_rating", "wrestlers")}
     world.world_config = {**(world.world_config or {}), CONFIG_KEY: chosen}

@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import world_notes
+from game_service import lookups, world_notes
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB,
     WrestlerRelationshipDB, WrestlerStatsDB,
@@ -185,7 +185,7 @@ def lay_out(db: Session, show: ShowDB, match: MatchDB, stars: float) -> Tuple[fl
     if agent_id is None or agent_id not in _works_for(db, show.world_id, show.federation_id):
         return stars, None
     agent = db.get(GameWrestlerDB, agent_id)
-    person = _person(agent, db.query(WrestlerStatsDB).filter_by(wrestler_id=agent_id).first())
+    person = _person(agent, lookups.one(db, WrestlerStatsDB, wrestler_id=agent_id))
     fits = suits(db, match, person["speciality"])
     better = round(min(5.0, stars + person["worth"] * (1 if fits else OTHER)), 2)
     match.notes = {**(match.notes or {}), "road_agent": {
