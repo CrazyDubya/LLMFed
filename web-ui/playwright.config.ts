@@ -39,6 +39,9 @@ export default defineConfig({
       env: {
         DATABASE_URL: `sqlite+aiosqlite:///${dbPath}`,
         LLMFED_LLM_PROVIDER: 'fake',
+        AUTH_REGISTER_RATE_LIMIT: '100/minute',
+        AUTH_LOGIN_RATE_LIMIT: '100/minute',
+        AUTH_REFRESH_RATE_LIMIT: '100/minute',
       },
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

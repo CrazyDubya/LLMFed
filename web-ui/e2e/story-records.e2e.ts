@@ -35,7 +35,8 @@ test('story and record pages render live world history, titles, feuds, and wrest
   await page.goto('/shows')
   await expect(page.getByRole('heading', { level: 1, name: 'Shows Hub' })).toBeVisible()
   await expect(page.getByText(show.name)).toBeVisible()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  // /scheduler/status requires admin role, so non-admin players see the Auto-Ticker alert in the sidebar.
+  await expect(page.getByRole('alert').filter({ hasNotText: /auto-ticker status/i })).toHaveCount(0)
 
   // /wrestlers/:wrestlerId — Wrestler Profile Page
   await page.goto(`/wrestlers/${champion.id}`)

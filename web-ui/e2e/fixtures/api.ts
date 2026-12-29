@@ -35,6 +35,7 @@ export interface SeededWrestler {
   name: string
   popularity?: number
   alignment?: string
+  asking_price?: number
 }
 
 export interface SeededShow {
@@ -308,7 +309,7 @@ export async function signFreeAgents(
         action_data: {
           wrestler_id: wrestler.id,
           federation_id: federationId,
-          salary_weekly: 2000,
+          salary_weekly: Math.max(2000, Math.ceil(wrestler.asking_price ?? 2000)),
         },
       },
     })
