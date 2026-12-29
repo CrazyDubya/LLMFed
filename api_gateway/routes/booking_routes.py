@@ -7,8 +7,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_world, require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation, can_read_world, require_host_if_shared, require_world_write_access,
+)
 from api_gateway.security import get_current_user, TokenData
+from api_gateway.show_views import show_view
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest,
@@ -265,7 +268,8 @@ def api_get_show_card(
 
     segments = get_show_card(db, show_id)
     story = show_storytelling.show_storytelling(db, show)
-    show_resp = ShowResponse.model_validate(show)
+    show_money = can_read_federation(db, current_user, show.world_id, show.federation_id)
+    show_resp = show_view(show, show_money)
     show_resp.quarter_hours = story["quarter_hours"]
     return ShowCardResponse(
         show=show_resp,
