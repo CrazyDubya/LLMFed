@@ -16,7 +16,7 @@ from models.game_schemas import (
     StorylineCreate, StorylineAdvance, StorylineResponse, FeudStoryResponse,
 )
 from models.game_models import (
-    StorylineDB, StorylineParticipantDB, ContractDB,
+    StorylineDB, StorylineParticipantDB, GameWrestlerDB, ContractDB,
 )
 from game_service import llm_policy, lookups
 from game_service.ticker_query_helpers import get_wrestler_names
