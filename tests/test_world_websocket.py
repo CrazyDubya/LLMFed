@@ -1,5 +1,6 @@
 """Regression coverage for the world feed's FastAPI WebSocket route."""
 
+import asyncio
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -7,7 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from agent_service.database import AsyncSessionLocal
 from api_gateway.main import app
+from api_gateway.security import hash_api_key
+from models.game_models import UserDB
 
 WS_POLICY_VIOLATION = 1008
 
@@ -68,9 +72,25 @@ def test_world_feed_accepts_bearer_header_and_api_key(client):
     registered = _register(client)
     bearer = {"Authorization": f"Bearer {registered['access_token']}"}
     api_key = client.post("/game/auth/api-key", headers=bearer).json()["api_key"]
+    user_id = registered["user"]["id"]
+
+    async def load_stored_api_key():
+        async with AsyncSessionLocal() as db:
+            user = await db.get(UserDB, user_id)
+            return user.api_key
+
+    stored_digest = asyncio.run(load_stored_api_key())
+    assert stored_digest != api_key
+    assert stored_digest == hash_api_key(api_key)
+
     for headers in (bearer, {"X-API-Key": api_key}):
         with client.websocket_connect("ws://localhost/ws/test-world", headers=headers) as websocket:
             assert websocket.receive_json()["type"] == "connected"
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("ws://localhost/ws/test-world", headers={"X-API-Key": stored_digest}):
+            pass
+    assert exc_info.value.code == WS_POLICY_VIOLATION
 
 
 def test_world_feed_ignores_token_in_query_string(client):
