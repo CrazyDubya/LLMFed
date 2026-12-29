@@ -43,14 +43,16 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
             "failures": cb._failures,
             "threshold": cb.threshold,
         }
-    except Exception as e:
-        metrics["llm_budget"] = {"error": str(e)}
+    except Exception:
+        logger.exception("Failed to collect LLM metrics")
+        metrics["llm_budget"] = {"error": "unavailable"}
 
     # WebSocket connections
     try:
         from api_gateway.websocket_hub import manager
         metrics["websocket"] = manager.stats()
     except Exception:
+        logger.exception("Failed to collect WebSocket metrics")
         metrics["websocket"] = {"error": "unavailable"}
 
     # LLM cache stats (if async wrapper is in use)
@@ -95,9 +97,10 @@ def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, A
         else:
             result["status"] = "misconfigured"
             result["detail"] = "Provider config validation failed"
-    except Exception as e:
+    except Exception:
+        logger.exception("LLM provider health probe failed")
         result["status"] = "unavailable"
-        result["detail"] = str(e)
+        result["detail"] = "LLM provider unavailable"
 
     return result
 
