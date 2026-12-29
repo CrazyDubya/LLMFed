@@ -1,13 +1,13 @@
 """Add wrestler_index JSON column to world_snapshots for fast dream match lookups.
 
 Revision ID: f8c3a1d5e9b2
-Revises: f9a4c7e2b1d8
+Revises: f8a1c3e5b7d9
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "f8c3a1d5e9b2"
-down_revision = "f9a4c7e2b1d8"
+down_revision = "f8a1c3e5b7d9"
 branch_labels = None
 depends_on = None
 
