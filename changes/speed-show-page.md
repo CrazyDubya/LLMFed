@@ -1,0 +1,1 @@
+- **The show page asks for its matches once.** Every match and your own star ratings come in one request instead of two for each match, so a 15-match show opens with 29 fewer requests.
