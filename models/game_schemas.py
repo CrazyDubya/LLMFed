@@ -963,6 +963,10 @@ class MatchResultResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ShowMatchResult(MatchResultResponse):
+    my_stars: Optional[Dict[str, Any]] = None  # None when you aren't in the world, so can't rate it
+
+
 class JointShowSide(BaseModel):
     federation_id: str
     name: str

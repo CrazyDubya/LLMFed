@@ -3816,6 +3816,10 @@ export const api = {
       }),
     }),
 
+  /** Every match on a show, as getMatch gives them, each with your own stars. */
+  getShowResults: (showId: string) =>
+    request<any[]>(`/shows/${showId}/results`),
+
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),
 
