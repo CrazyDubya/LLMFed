@@ -16,8 +16,9 @@ promotion (or plays the wrestler) gets an alert.
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from game_service import notification_service, record_book
@@ -41,20 +42,23 @@ def _ordinal(n: int) -> str:
     return f"{n:,}{suffix}"
 
 
-def _counts(db: Session, world_id: str, wrestler_id: str) -> Dict[str, int]:
-    rows = (db.query(MatchParticipantDB.is_winner)
+def _counts(db: Session, world_id: str, wrestler_ids: List[str]) -> Dict[str, Dict[str, int]]:
+    """wrestler id -> career matches and wins. Someone with no matches is left out."""
+    rows = (db.query(MatchParticipantDB.wrestler_id, func.count(),
+                     func.sum(case((MatchParticipantDB.is_winner.is_(True), 1), else_=0)))
             .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True),
-                    MatchParticipantDB.wrestler_id == wrestler_id,
-                    MatchParticipantDB.role.notin_(record_book.NOT_WRESTLING)).all())
-    return {"matches": len(rows), "wins": sum(1 for (won,) in rows if won)}
+                    MatchParticipantDB.wrestler_id.in_(wrestler_ids),
+                    MatchParticipantDB.role.notin_(record_book.NOT_WRESTLING))
+            .group_by(MatchParticipantDB.wrestler_id))
+    return {wid: {"matches": int(matches), "wins": int(wins or 0)} for wid, matches, wins in rows}
 
 
-def tenure_years(db: Session, wrestler_id: str, federation_id: str, today: str) -> int:
+def tenure_years(db: Session, wrestler_id: str, federation_id: str, today: str, contracts=None) -> int:
     """Whole years since the start of the wrestler's current run at this promotion."""
-    contracts = (db.query(ContractDB)
-                 .filter(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id)
-                 .order_by(ContractDB.start_date.desc()).all())
+    if contracts is None:
+        contracts = _contracts(db, [wrestler_id]).get(wrestler_id, [])
+    contracts = [c for c in contracts if c.federation_id == federation_id]
     active = [c for c in contracts if c.status == "active" and c.start_date]
     if not active:
         return 0
@@ -71,17 +75,48 @@ def tenure_years(db: Session, wrestler_id: str, federation_id: str, today: str) 
     return max(0, years)
 
 
-def due(db: Session, world_id: str, wrestler: GameWrestlerDB, federation_id: Optional[str], today: str) -> List[Dict]:
+def _contracts(db: Session, wrestler_ids: List[str]) -> Dict[str, list]:
+    """wrestler id -> every contract they have signed, latest start first."""
+    out: Dict[str, list] = {}
+    for row in db.query(ContractDB.wrestler_id, ContractDB.federation_id, ContractDB.status, ContractDB.start_date,
+                        ContractDB.end_date).filter(
+            ContractDB.wrestler_id.in_(wrestler_ids)).order_by(ContractDB.start_date.desc()):
+        out.setdefault(row.wrestler_id, []).append(row)
+    return out
+
+
+def _marked(db: Session, wrestler_ids: List[str]) -> Dict[str, set]:
+    """wrestler id -> the milestones already written down for them."""
+    out: Dict[str, set] = {}
+    for wid, key in db.query(CareerHighlightDB.wrestler_id, CareerHighlightDB.highlight_type).filter(
+            CareerHighlightDB.wrestler_id.in_(wrestler_ids), CareerHighlightDB.highlight_type.like("ms_%")):
+        out.setdefault(wid, set()).add(key)
+    return out
+
+
+class Careers(NamedTuple):
+    """What ``due`` needs about everyone on a card, read in three queries however long the card is."""
+    counts: Dict[str, Dict[str, int]]
+    contracts: Dict[str, list]
+    marked: Dict[str, set]
+
+    @classmethod
+    def of(cls, db: Session, world_id: str, wrestler_ids: List[str]) -> "Careers":
+        return cls(_counts(db, world_id, wrestler_ids), _contracts(db, wrestler_ids), _marked(db, wrestler_ids))
+
+
+def due(db: Session, world_id: str, wrestler: GameWrestlerDB, federation_id: Optional[str], today: str,
+        careers: Optional[Careers] = None) -> List[Dict]:
     """Milestones the wrestler has reached and that have not been marked yet."""
-    counts = _counts(db, world_id, wrestler.id)
+    careers = careers or Careers.of(db, world_id, [wrestler.id])
+    counts = careers.counts.get(wrestler.id, {"matches": 0, "wins": 0})
     reached = [("matches", m) for m in MATCH_MARKS if counts["matches"] >= m]
     reached += [("wins", m) for m in WIN_MARKS if counts["wins"] >= m]
     fed_key = stable_key(federation_id)[:8] if federation_id else None
     if federation_id:
-        years = tenure_years(db, wrestler.id, federation_id, today)
+        years = tenure_years(db, wrestler.id, federation_id, today, careers.contracts.get(wrestler.id, []))
         reached += [("years", m) for m in YEAR_MARKS if years >= m]
-    keys = {h for (h,) in db.query(CareerHighlightDB.highlight_type).filter(
-        CareerHighlightDB.wrestler_id == wrestler.id, CareerHighlightDB.highlight_type.like("ms_%"))}
+    keys = careers.marked.get(wrestler.id, ())
     out = []
     for kind, mark in reached:
         key = f"ms_{kind}_{mark}" + (f"_{fed_key}" if kind == "years" else "")
@@ -109,14 +144,13 @@ def on_show(db: Session, show: ShowDB, fed: Optional[GameFederationDB], segments
         return []
     ids = sorted({wid for (wid,) in db.query(MatchParticipantDB.wrestler_id).filter(
         MatchParticipantDB.match_id.in_(match_ids), MatchParticipantDB.role.notin_(record_book.NOT_WRESTLING))})
-    lines = []
-    for wrestler in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).order_by(GameWrestlerDB.id):
-        home = (db.query(ContractDB.federation_id)
-                .filter(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active")
-                .order_by(ContractDB.federation_id).first())
-        home_id = home[0] if home else None
+    lines: List[str] = []
+    careers = Careers.of(db, show.world_id, ids)
+    for wrestler in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).order_by(GameWrestlerDB.id).all():
+        home_id = min((c.federation_id for c in careers.contracts.get(wrestler.id, []) if c.status == "active"),
+                      default=None)
         home_fed = db.get(GameFederationDB, home_id) if home_id else None
-        for m in due(db, show.world_id, wrestler, home_id, show.game_date):
+        for m in due(db, show.world_id, wrestler, home_id, show.game_date, careers):
             head, body = _sentence(m["kind"], m["mark"], wrestler.name, home_fed.name if home_fed else "")
             db.add(CareerHighlightDB(wrestler_id=wrestler.id, highlight_type=m["key"], description=body,
                                      game_date=show.game_date, significance=SIGNIFICANCE[m["kind"]]))

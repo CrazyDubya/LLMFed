@@ -14,7 +14,7 @@ from models.game_models import (
     PromoDB, GameWrestlerDB, WrestlerStatsDB,
     LifeEventDB,
 )
-from game_service import llm_policy
+from game_service import llm_policy, lookups
 from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def _get_target_wrestler(db, target_id):
     """Fetch target wrestler by ID, or None."""
     if not target_id:
         return None
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == target_id).first()
+    return lookups.by_id(db, GameWrestlerDB, target_id)
 
 # ---------------------------------------------------------------------------
 # Legacy alignment-based templates (fallback)
@@ -389,9 +389,7 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     if not wrestler:
         raise PromoWrestlerNotFoundError("Wrestler not found")
 
-    stats = db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
     if player_content:
         content = player_content
@@ -756,8 +754,8 @@ def generate_faction_promo(
     """
     from models.game_models import StableDB
 
-    stable = db.query(StableDB).filter_by(id=stable_id).first()
-    speaker = db.query(GameWrestlerDB).filter_by(id=speaker_wrestler_id).first()
+    stable = lookups.by_id(db, StableDB, stable_id)
+    speaker = lookups.by_id(db, GameWrestlerDB, speaker_wrestler_id)
     if not stable or not speaker:
         return {"content": "", "quality": 0, "heat": 0}
 
@@ -780,7 +778,7 @@ def generate_faction_promo(
     content = f"{opener} {body}{target_line} {closer}"
 
     # Quality from speaker's stats
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=speaker_wrestler_id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=speaker_wrestler_id)
     mic = _get_stat(stats, "mic_skill")
     charisma = _get_stat(stats, "charisma")
     quality = round(((mic + charisma) / 2) / 100 * 4.0 + random.uniform(-0.3, 0.5), 1)

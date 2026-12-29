@@ -17,6 +17,8 @@ from typing import List, Tuple
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     GameFederationDB,
     GameWrestlerDB,
@@ -108,7 +110,7 @@ def calculate_wrestler_draw(
     """
     wrestler = (
         context.wrestlers.get(wrestler_id) if context is not None
-        else db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+        else lookups.by_id(db, GameWrestlerDB, wrestler_id)
     )
     if wrestler is None:
         logger.warning("calculate_wrestler_draw: wrestler %s not found", wrestler_id)
@@ -328,7 +330,7 @@ def attendance_for(
     # A loyal fanbase sets a higher floor — diehards show up even on a
     # rough night, so the fill rate can't collapse all the way to bare
     # minimum the way it could for a fed with a shallow following.
-    loyalty_floor = 0.15 + ((fed.fanbase_loyalty or 50) / 100.0) * 0.15
+    loyalty_floor = 0.15 + (unless_none(fed.fanbase_loyalty, 50) / 100.0) * 0.15
 
     region = show.region if show.show_type != "ppv" and show.region else fed.home_region
     market_strength = (fed.regional_strength or {}).get(region, 50)

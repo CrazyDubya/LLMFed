@@ -63,6 +63,42 @@ jobs:
           OPENAI_MODEL: 'long-gemma'
         run: scripts/run_tests.sh ${{ matrix.group }}/4
 
+  postgres:
+    # The other backend tests use SQLite, which forgives things Postgres refuses.
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scratch
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip 'setuptools>=83.0.0'
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[dev]'
+
+      - name: Play a world on Postgres
+        env:
+          LLMFED_TEST_POSTGRES_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/scratch
+        run: python -m pytest -q --tb=short tests/test_postgres.py
+
   web-ui:
     runs-on: ubuntu-latest
     steps:
