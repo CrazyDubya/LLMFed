@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from agent_service.database import get_db
 from api_gateway import security, tries
+from api_gateway.limiter import limiter
 from api_gateway.security import (
     get_current_user,
     TokenData,
@@ -31,6 +32,10 @@ from models.game_models import UserDB
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-auth"])
+
+AUTH_REGISTER_RATE_LIMIT = os.getenv("AUTH_REGISTER_RATE_LIMIT", "5/minute")
+AUTH_LOGIN_RATE_LIMIT = os.getenv("AUTH_LOGIN_RATE_LIMIT", "10/minute")
+AUTH_REFRESH_RATE_LIMIT = os.getenv("AUTH_REFRESH_RATE_LIMIT", "15/minute")
 
 
 def _handle_value_error(e: ValueError):
@@ -63,7 +68,8 @@ async def api_signup_rules():
 
 
 @router.post("/auth/register", response_model=TokenResponse, status_code=201)
-async def api_register(data: UserRegister, request: Request, db: AsyncSession = Depends(get_db)):
+@limiter.limit(AUTH_REGISTER_RATE_LIMIT)
+async def api_register(request: Request, data: UserRegister, db: AsyncSession = Depends(get_db)):
     """Register a new user account. A server can ask for a sign-up code (LLMFED_SIGNUP_CODE)."""
     code = _signup_code()
     given = (data.signup_code or "").strip()
@@ -100,7 +106,8 @@ def _password_is_right(password: str, password_hash: Optional[str]) -> bool:
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-async def api_login(data: UserLogin, request: Request, db: AsyncSession = Depends(get_db)):
+@limiter.limit(AUTH_LOGIN_RATE_LIMIT)
+async def api_login(request: Request, data: UserLogin, db: AsyncSession = Depends(get_db)):
     """Login and receive JWT token. Too many wrong passwords in a row have to wait."""
     name, address = data.username.casefold(), tries.address(request)
     counted = tries.passwords.start(f"{name}\n{address}", name, address)
@@ -158,7 +165,8 @@ async def api_reset_password(data: PasswordReset, db: AsyncSession = Depends(get
 
 
 @router.post("/auth/refresh")
-async def api_refresh_token(body: RefreshTokenRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(AUTH_REFRESH_RATE_LIMIT)
+async def api_refresh_token(request: Request, body: RefreshTokenRequest, db: AsyncSession = Depends(get_db)):
     """Exchange a refresh token for a new access + refresh token pair."""
     token_data = decode_token(body.refresh_token, expected_type="refresh")
     result = await db.execute(
