@@ -406,16 +406,25 @@ def generate_manager_promo(
     client_wrestler_id: str,
     target_wrestler_id: str = None,
     promo_type: str = "in_ring",
+    *,
+    world_id: str | None = None,
 ) -> dict:
     """Generate a promo where the manager speaks on behalf of their client.
 
     Uses the manager's archetype to shape voice and content.
     """
     manager = lookups.by_id(db, ManagerDB, manager_id)
+    if not manager or (world_id is not None and manager.world_id != world_id):
+        return {"content": "", "quality": 0, "heat": 0}
+    scoped_world_id = world_id or manager.world_id
     client = lookups.by_id(db, GameWrestlerDB, client_wrestler_id)
+    if client and client.world_id != scoped_world_id:
+        client = None
     target = lookups.by_id(db, GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
+    if target and target.world_id != scoped_world_id:
+        target = None
 
-    if not manager or not client:
+    if not client:
         return {"content": "", "quality": 0, "heat": 0}
 
     archetype = manager.archetype
