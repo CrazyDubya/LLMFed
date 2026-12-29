@@ -1,0 +1,1 @@
+- **On-screen couples.** Pair two wrestlers as a couple on television. It earns a pop, somebody gets jealous, and it ends with the two parting as friends or one turning on the other.

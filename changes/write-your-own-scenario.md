@@ -1,0 +1,1 @@
+- **Write your own scenario:** when you start a world, choose "Write your own" and set the story, your starting money and prestige, one of five goals and a deadline. Save it as a small file to share, or load one a friend made. The game checks every number and writes the goal line itself, so it always says what's really being measured.

@@ -1,0 +1,1 @@
+- **Install it on your phone:** the web app has a name, an icon of its own and a full-screen mode, so "Add to Home Screen" on a phone (or Install in a desktop browser) gives you LLMFed as an app that opens straight into your game. Alerts keep working as before.

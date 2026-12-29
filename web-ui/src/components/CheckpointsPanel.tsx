@@ -140,7 +140,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         return;
       }
       setGame(res.world_id, res.player, res.original_world_id ? [res.original_world_id] : undefined);
-      navigate(res.player.player_type === 'promoter' ? '/promoter' : '/wrestler');
+      navigate(`/${res.player.player_type}`);
     } catch (err) {
       setActionError(`Could not open branch: ${getErrorMessage(err)}`);
     } finally {

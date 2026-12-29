@@ -16,6 +16,8 @@ from typing import Callable, List
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
     ContractDB, ShowDB, TalentOfferDB,
@@ -80,18 +82,15 @@ def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
         shows_by_fed.setdefault(show.federation_id, show)
 
     roster_ids = {fed.id: set() for fed in feds}
-    for contract in db.query(ContractDB).filter(
+    for federation_id, wrestler_id in db.query(ContractDB.federation_id, ContractDB.wrestler_id).filter(
         ContractDB.federation_id.in_(fed_ids),
         ContractDB.status == "active",
-    ).all():
-        roster_ids[contract.federation_id].add(contract.wrestler_id)
-    wrestler_ids = {wid for roster in roster_ids.values() for wid in roster}
-    wrestlers_by_id = {w.id: w for w in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(wrestler_ids),
-    ).all()}
+    ):
+        roster_ids[federation_id].add(wrestler_id)
+    wrestlers_by_id = lookups.by_ids(db, GameWrestlerDB, (wid for roster in roster_ids.values() for wid in roster))
 
     for fed in feds:
-        momentum = fed.momentum or 50
+        momentum = unless_none(fed.momentum, 50)
 
         # Recent show quality (check last show)
         last_show = shows_by_fed.get(fed.id)
@@ -143,13 +142,13 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
     if not feds:
         return
 
-    total_momentum = sum(f.momentum or 50 for f in feds)
+    total_momentum = sum(unless_none(f.momentum, 50) for f in feds)
     if total_momentum == 0:
         return
 
     for fed in feds:
         # Market share proportional to momentum
-        target_share = ((fed.momentum or 50) / total_momentum) * 100
+        target_share = (unless_none(fed.momentum, 50) / total_momentum) * 100
         current = fed.market_share or 0
         # Gradual shift toward target (10% per week)
         fed.market_share = round(current + (target_share - current) * 0.1, 1)
@@ -161,7 +160,7 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
             strengths = dict(fed.regional_strength or {})
             current_regional = strengths.get(region, 50)
             strengths[region] = round(
-                max(0, min(100, current_regional + ((fed.momentum or 50) - current_regional) * 0.1)), 1,
+                max(0, min(100, current_regional + (unless_none(fed.momentum, 50) - current_regional) * 0.1)), 1,
             )
             fed.regional_strength = strengths
 
@@ -196,6 +195,14 @@ def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
             continue
 
         target = random.choice(targets)
+
+        # An AI promoter who gave their word doesn't go after that roster.
+        from game_service import pact_service
+        promised = pact_service.no_poach(db, world.id, fed.id)
+        if promised:
+            home = get_active_contract(db, target.id, world.id)
+            if home is not None and home.federation_id in promised:
+                continue
 
         # Check no existing pending offer
         existing = db.query(TalentOfferDB).filter(
@@ -268,6 +275,8 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
         TalentOfferDB.source_contract_id.is_not(None), GameWrestlerDB.world_id == world.id,
     ).order_by(TalentOfferDB.created_at.desc(), TalentOfferDB.id.desc()).all()
     pending = {offer.wrestler_id for offer, _ in offers if offer.status == "pending"}
+    from game_service import pact_service  # it needs this module's dates
+    promised = pact_service.no_poach(db, world.id, federation_id)
     targets = []
     for contract, wrestler, seller in _market_contracts(db, world, federation_id).order_by(
         GameWrestlerDB.name, GameWrestlerDB.id,
@@ -282,6 +291,7 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
                 # Another promoter's payroll is private.
                 salary_weekly=contract.salary_weekly if seller.is_npc else None,
                 can_make_expiring_offer=expiring, buyout_fee=buyout_fee,
+                pact_price=promised[seller.id].terms["price"] if seller.id in promised else None,
             ))
     return TalentMarketResponse(targets=targets, offers=[_offer_response(offer, name) for offer, name in offers])
 
@@ -299,6 +309,9 @@ def create_promoter_offer(
     expiring, buyout_fee = _target_terms(contract, world.current_game_date, seller)
     if terms.kind == "expiring" and not expiring:
         raise ValueError("The target contract must expire within the next 14 game days.")
+    from game_service import sealed_bid_service
+    if terms.kind == "expiring" and sealed_bid_service.is_star(world, wrestler):
+        raise ValueError(f"{wrestler.name} is a star. When their deal ends, sealed bids and one night settle it.")
     if terms.kind == "buyout" and not seller.is_npc:
         raise ValueError("You can't buy out another promoter's wrestler. Make an offer when their deal is ending.")
     if terms.kind == "buyout" and buyout_fee is None:
@@ -398,16 +411,13 @@ def process_promoter_offers(
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
             adapt_departure(wrestler.id, seller.id, game_date)
-        for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
-            log_event(
-                "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
-                [wrestler.id, title.id], importance=7,
-            )
-            events.append(f"TITLE VACATED: {title.name}")
+        _vacate_on_departure(db, wrestler, seller, events, log_event, game_date)
         _sign_offered_talent(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
         )
+        from game_service import pact_service
+        pact_service.signed_from(db, world, buyer, seller, wrestler.name, game_date, log_event)
         signed.add(wrestler.id)
         db.query(TalentOfferDB).filter(
             TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id,
@@ -435,12 +445,27 @@ def _sign_offered_talent(
     events.append(f"{wrestler.name} signs with {fed_name}!")
     _get_news_service().generate_signing_news(db, world.id, wrestler.name, fed_name, game_date)
     if fed:
-        fed.momentum = min(100, (fed.momentum or 50) + 3)
+        fed.momentum = min(100, unless_none(fed.momentum, 50) + 3)
+
+
+def _vacate_on_departure(db: Session, wrestler: GameWrestlerDB, seller: GameFederationDB,
+                         events: List[str], log_event: Callable, game_date: str) -> None:
+    """A champion who signs elsewhere leaves the old promotion's belts behind."""
+    for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
+        log_event(
+            "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
+            [wrestler.id, title.id], importance=7,
+        )
+        events.append(f"TITLE VACATED: {title.name}")
 
 
 def process_talent_offers(db: Session, world: WorldDB, events: List[str],
-                          log_event: Callable, game_date: str):
-    """Process pending talent offers -- NPC wrestlers decide."""
+                          log_event: Callable, game_date: str, adapt_departure: Callable | None = None):
+    """Process pending talent offers -- NPC wrestlers decide.
+
+    Leaving a running deal costs the buyer the same fee a player promoter pays
+    (``BUYOUT_WEEKS`` of the old salary), paid to the promotion that loses them.
+    """
     offers = db.query(TalentOfferDB).filter(
         TalentOfferDB.world_id == world.id,
         TalentOfferDB.status == "pending",
@@ -462,9 +487,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "expired"
             continue
 
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == offer.wrestler_id
-        ).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, offer.wrestler_id)
         if not wrestler or not wrestler.is_npc:
             continue
 
@@ -482,42 +505,83 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             accept_chance -= 0.1  # Popular wrestlers are pickier
 
         if random.random() < accept_chance:
-            # Accept: end old contract, create new one
+            fed = lookups.by_id(db, GameFederationDB, offer.federation_id)
+            # Accept: buy out and end the old contract, create a new one
+            seller = db.get(GameFederationDB, current.federation_id) if current else None
             if current:
+                fee = round((current.salary_weekly or 0) * BUYOUT_WEEKS, 2)
+                if fed is None or (fed.budget or 0) < fee:
+                    offer.status = "rejected"
+                    offer.outcome = "The promotion couldn't pay the buyout."
+                    continue
+                offer.buyout_fee = fee
+                fed.budget -= fee
                 current.status = "terminated"
                 current.end_date = game_date
-
-            fed = db.query(GameFederationDB).filter(
-                GameFederationDB.id == offer.federation_id
-            ).first()
-            _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
+                if seller is not None:
+                    seller.budget = (seller.budget or 0) + fee
+                    if adapt_departure is not None:
+                        adapt_departure(wrestler.id, seller.id, game_date)
+                    _vacate_on_departure(db, wrestler, seller, events, log_event, game_date)
+                    buyer_name = fed.short_name or fed.name
+                    log_event(
+                        "talent_buyout",
+                        f"{buyer_name} pays {seller.short_name or seller.name} ${fee:,.0f} to buy out {wrestler.name}",
+                        [wrestler.id, seller.id, fed.id], importance=6,
+                    )
+            _sign_offered_talent(
+                db, world, offer, wrestler, fed, events, log_event, game_date,
+                end_date=advance_game_date(game_date, (offer.contract_length_weeks or 52) * 7),
+            )
             signed.add(wrestler.id)
         else:
             offer.status = "rejected"
 
 
+QUARTER_MONTHS = (1, 4, 7, 10)
+AI_TV_SHARE = 0.85  # what an AI promotion's network pays of the slot's worth
+
+
+def is_quarter_sunday(game_date: str) -> bool:
+    """The first Sunday of January, April, July and October."""
+    return (get_day_of_week(game_date) == 6 and int(game_date[8:10]) <= 7
+            and int(game_date[5:7]) in QUARTER_MONTHS)
+
+
 def adjust_tv_deals(db: Session, world: WorldDB, events: List[str],
                     log_event: Callable):
-    """Quarterly TV deal adjustments based on performance."""
-    # Only adjust on first Sunday of each quarter-ish (every ~13 weeks)
-    if world.current_tick % 91 != 0:
+    """Each quarter the networks look at every promotion without a signed TV deal.
+
+    An AI promotion with no TV money gets a slot at the going rate. After that a
+    hot promotion's fee goes up and a cold one's comes down. A deal signed in
+    the business office fixes the fee until it runs out.
+    """
+    if not is_quarter_sunday(world.current_game_date):
         return
 
     feds = db.query(GameFederationDB).filter(
         GameFederationDB.world_id == world.id,
         GameFederationDB.is_active,
-    ).all()
+    ).order_by(GameFederationDB.id).all()
 
     from game_service import business_office
     for fed in feds:
         if business_office.has_contract(db, fed.id):
-            continue  # A signed TV deal fixes the fee until it runs out.
-        momentum = fed.momentum or 50
-        if momentum > 70:
-            # Hot fed: TV deal increases
-            increase = fed.tv_deal_value * random.uniform(0.10, 0.20)
-            fed.tv_deal_value += increase
-        elif momentum < 30 and fed.tv_deal_value > 5000:
-            # Cold fed: TV deal shrinks
-            decrease = fed.tv_deal_value * random.uniform(0.05, 0.15)
-            fed.tv_deal_value = max(5000, fed.tv_deal_value - decrease)
+            continue
+        momentum = 50 if fed.momentum is None else fed.momentum
+        old = fed.tv_deal_value or 0.0
+        if not old:
+            if fed.is_npc:
+                fed.tv_deal_value = round(business_office.market_value(db, fed) * AI_TV_SHARE, -2)
+        elif momentum > 70:
+            fed.tv_deal_value = round(old * (1 + random.uniform(0.10, 0.20)), -2)
+        elif momentum < 30 and old > 5000:
+            fed.tv_deal_value = round(max(5000, old * (1 - random.uniform(0.05, 0.15))), -2)
+        new = fed.tv_deal_value or 0.0
+        if new == old:
+            continue
+        name = fed.short_name or fed.name
+        line = (f"{name} lands a weekly TV slot worth ${new:,.0f}" if not old else
+                f"{name}'s TV fee goes {'up' if new > old else 'down'} to ${new:,.0f} a week")
+        log_event("tv_deal", line, [fed.id], importance=5)
+        events.append(line)

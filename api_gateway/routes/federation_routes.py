@@ -8,12 +8,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation, readable_federations, require_federation_read_access, require_world_write_access,
+)
 from api_gateway.security import get_current_user, TokenData
+from api_gateway.show_views import show_view
 from models.game_schemas import (
     AudienceCurrent,
     FederationAudienceResponse,
     FederationResponse,
+    FreeAgentResponse,
     WrestlerResponse,
     ShowResponse,
     ChampionshipResponse,
@@ -26,11 +30,13 @@ from models.game_schemas import (
 )
 from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
-    ScoutingShortlistEntryDB, WorldDB,
+    ScoutingShortlistEntryDB, WorldDB, WrestlerStatsDB,
 )
+from game_service import lookups, weights
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
+from game_service import asking_price
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world, get_world_federations,
 )
@@ -65,7 +71,8 @@ def api_list_federations(
     """List all federations in a world. Each one's money only for those who can read it:
     its own promoter, or any player in the world for an AI-run federation."""
     feds = get_world_federations(db, world_id)
-    return [_federation_view(f, can_read_federation(db, current_user, world_id, f.id)) for f in feds]
+    readable = readable_federations(db, current_user, world_id, [f.id for f in feds])
+    return [_federation_view(f, f.id in readable) for f in feds]
 
 
 @router.get("/federations/{federation_id}", response_model=FederationResponse)
@@ -169,15 +176,17 @@ def api_get_federation_audience(
     return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
-@router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])
+@router.get("/worlds/{world_id}/free-agents", response_model=List[FreeAgentResponse])
 def api_list_free_agents(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List free agent wrestlers in a world."""
-    wrestlers = get_free_agents(db, world_id)
-    return [WrestlerResponse.model_validate(w) for w in wrestlers]
+    """List free agent wrestlers in a world, with what each wants a week."""
+    return [
+        FreeAgentResponse(**WrestlerResponse.model_validate(w).model_dump(), asking_price=asking_price.of(w))
+        for w in get_free_agents(db, world_id)
+    ]
 
 
 @router.get("/worlds/{world_id}/federations/{federation_id}/talent-offers", response_model=TalentMarketResponse)
@@ -239,7 +248,8 @@ def api_list_scouting_shortlist(
     federation = _scouting_federation(db, federation_id)
     require_federation_read_access(db, current_user, federation.world_id, federation.id)
     rows = (
-        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
+        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name,
+                 ScoutingShortlistEntryDB.scout_level)
         .select_from(ScoutingShortlistEntryDB)
         .join(GameWrestlerDB, GameWrestlerDB.id == ScoutingShortlistEntryDB.wrestler_id)
         .outerjoin(ContractDB, and_(
@@ -257,16 +267,41 @@ def api_list_scouting_shortlist(
         )
         .order_by(ScoutingShortlistEntryDB.created_at, GameWrestlerDB.id, ContractDB.start_date.desc(), ContractDB.id)
     )
+    from game_service import scouting_service
     prospects = {}
-    for wrestler_id, name, is_active, signed_by in rows:
+    for wrestler_id, name, is_active, signed_by, level in rows:
         if wrestler_id not in prospects:
+            stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
             prospects[wrestler_id] = ScoutingShortlistResponse(
                 wrestler_id=wrestler_id,
                 wrestler_name=name,
                 status="inactive" if not is_active else "signed" if signed_by else "free_agent",
                 signed_federation_name=signed_by,
+                scout_level=level or 0,
+                report=scouting_service.report(federation.id, wrestler_id, stats, level or 0),
             )
     return list(prospects.values())
+
+
+@router.post("/federations/{federation_id}/scouting-shortlist/{wrestler_id}/scout")
+def api_scout_prospect(
+    federation_id: str,
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Send a scout: one level closer to the prospect's real numbers, paid from the budget."""
+    from game_service import scouting_service
+    federation = _scouting_federation(db, federation_id)
+    require_world_write_access(db, current_user, federation.world_id, federation_id)
+    wrestler = _scouting_wrestler(db, wrestler_id, federation.world_id)
+    try:
+        result = scouting_service.scout(db, federation, wrestler)
+    except scouting_service.ScoutingError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return result
 
 
 @router.post("/federations/{federation_id}/scouting-shortlist", status_code=204)
@@ -347,8 +382,12 @@ def api_list_shows(
         query = query.order_by(ShowDB.game_date.desc())
     shows = query.limit(limit).all()
     counts = booked_segment_counts(db, [s.id for s in shows])
+    show_money = (
+        can_read_federation(db, current_user, shows[0].world_id, federation_id)
+        if shows else False
+    )
     return [
-        ShowResponse.model_validate(s).model_copy(update={"booked_segments": counts.get(s.id, 0)})
+        show_view(s, show_money, booked_segments=counts.get(s.id, 0))
         for s in shows
     ]
 
@@ -368,7 +407,8 @@ def api_list_championships(
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active,
     ).all()
-    return [ChampionshipResponse.model_validate(c) for c in champs]
+    return [ChampionshipResponse.model_validate(c).model_copy(update={"weight_limit": weights.limit_text(c.weight_class)})
+            for c in champs]
 
 
 @router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])

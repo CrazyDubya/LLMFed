@@ -228,7 +228,9 @@ def test_only_completed_regular_market_shows_charge_and_grow(booking_client, mon
         assert show.is_canceled is not booked
         assert fed.weekly_revenue == pytest.approx(show.gate_revenue + ppv_revenue - cost)
         assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
-        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
+        from game_service.world_ticker import STAGING_PRESTIGE, STAGING_SHARE
+        staging = (show.gate_revenue or 0) * (STAGING_SHARE + STAGING_PRESTIGE * (fed.prestige / 100) ** 2)
+        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue - staging
         ticker = WorldTicker(db, b.world_id)
         ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
         ticker._economy_tick()
@@ -1668,3 +1670,84 @@ def test_spectator_can_page_booked_cards_without_empty_slots_or_other_worlds(boo
     card = b.client.get(f"/game/shows/{b.show_id}/card", headers=headers)
     assert card.status_code == 200, card.text
     assert card.json()["segments"][0]["segment_type"] == "match"
+
+
+def test_get_match_redacts_planned_outcome_until_completed(booking_client):
+    b = booking_client
+    planned_winner_id, opponent_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        rival = UserDB(username="rival", email="rival@example.test", password_hash="unused")
+        db.add(rival)
+        db.flush()
+        rival_headers = {"Authorization": f"Bearer {create_access_token({'sub': rival.id})}"}
+
+    booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+        "participant_ids": [planned_winner_id, opponent_id],
+        "match_type": "singles",
+        "stipulation": "No DQ",
+        "planned_winner_id": planned_winner_id,
+        "planned_finish": "submission",
+    })
+    assert booked.status_code == 201, booked.text
+    match_id = booked.json()["match_id"]
+
+    rival_response = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+    assert rival_response.status_code == 200, rival_response.text
+    rival_data = rival_response.json()
+    assert rival_data["is_completed"] is False
+    assert rival_data["winner_id"] is None
+    assert rival_data["finish_type"] is None
+    assert rival_data["finish_description"] is None
+    assert rival_data["match_type"] == "singles"
+    assert rival_data["stipulation"] == "No DQ"
+    assert [p["wrestler_id"] for p in rival_data["participants"]] == [planned_winner_id, opponent_id]
+
+    booker_response = b.client.get(f"/game/matches/{match_id}")
+    assert booker_response.status_code == 200, booker_response.text
+    booker_data = booker_response.json()
+    assert booker_data["is_completed"] is False
+    assert booker_data["winner_id"] == planned_winner_id
+    assert booker_data["finish_type"] == "submission"
+    assert booker_data["match_type"] == "singles"
+    assert booker_data["stipulation"] == "No DQ"
+    assert [p["wrestler_id"] for p in booker_data["participants"]] == [planned_winner_id, opponent_id]
+
+    with b.sessions() as db:
+        match = db.get(MatchDB, match_id)
+        assert match.is_completed is False
+        assert match.winner_id == planned_winner_id
+        assert match.finish_type == "submission"
+
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+
+    with b.sessions() as db:
+        completed_match = db.get(MatchDB, match_id)
+        assert completed_match.is_completed is True
+        expected_winner_id = completed_match.winner_id
+        expected_finish_type = completed_match.finish_type
+        expected_finish_description = completed_match.finish_description
+
+    completed = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+    assert completed.status_code == 200, completed.text
+    result = completed.json()
+    assert result["is_completed"] is True
+    assert result["winner_id"] == expected_winner_id
+    assert result["finish_type"] == expected_finish_type
+    assert result["finish_description"] == expected_finish_description
+    if expected_winner_id is None:
+        with b.sessions.begin() as db:
+            completed_match = db.get(MatchDB, match_id)
+            completed_match.winner_id = planned_winner_id
+            completed_match.finish_type = "submission"
+            completed_match.finish_description = "Won by submission"
+        decisive = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+        assert decisive.status_code == 200, decisive.text
+        decisive_result = decisive.json()
+        assert decisive_result["winner_id"] == planned_winner_id
+        assert decisive_result["finish_type"] == "submission"
+        assert decisive_result["finish_description"] == "Won by submission"
+    else:
+        assert result["winner_id"] in {planned_winner_id, opponent_id}
+        assert result["finish_type"] is not None
+        assert result["finish_description"]

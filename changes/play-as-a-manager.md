@@ -1,0 +1,1 @@
+- **Play as a manager.** A third way to play, next to promoter and wrestler. Sign clients from any promotion for a cut of their pay, speak for them, push bookers for title shots, and make a name that bigger stars will listen to.

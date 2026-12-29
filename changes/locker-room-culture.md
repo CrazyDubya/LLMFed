@@ -1,0 +1,1 @@
+- **Locker room culture**: promoters pick balanced, strict, family or cutthroat on the roster screen, trading backstage incident odds, weekly morale and a small show-quality lift.

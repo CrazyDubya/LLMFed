@@ -244,6 +244,10 @@ def settle_bout(
         booking.outcome = "draw" if match.is_completed else "did_not_run"
     tournament.bracket = asdict(bracket)
     db.flush()
+    if bracket.is_complete:
+        from game_service import crown_service
+        from models.game_models import WorldDB
+        crown_service.crown(db, db.get(WorldDB, show.world_id), tournament)
 
 
 def _settle_league_bout(

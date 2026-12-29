@@ -1,0 +1,1 @@
+- **Draws and every team match count:** a match with no winner now shakes off ring rust, ends a winning or losing run, goes in both histories and builds chemistry. It used to leave no trace. A tag team's record now counts mixed tag, War Games and handicap matches as well as plain tag matches.

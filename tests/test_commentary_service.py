@@ -241,6 +241,7 @@ def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
         f"{picked[0]} | COLOR | I've seen better, frankly.",
         "9999 | PBP | Made-up spot.",
         "RECAP: A solid outing from both.",
+        "REPORT: Neither gave an inch until the moonsault. It was the cleanest finish of the night.",
     ]))
     llm_policy.set_settings(world, {"mode": "key_moments"})
     with llm_policy.world_scope(db, world):
@@ -248,6 +249,7 @@ def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
 
     assert data["source"] == "llm"
     assert data["recap"] == "A solid outing from both."
+    assert data["report"].startswith("Neither gave an inch")
     first = [line["line"] for line in data["lines"] if line["spot_index"] == picked[0]]
     assert first == ["The booth is fired up for this one!", "I've seen better, frankly."]
     assert {line["spot_index"] for line in data["lines"]} == set(picked)
@@ -255,6 +257,24 @@ def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
     prompt = llm_on.calls[0][-1].content
     assert roster[2].name in prompt and f"{picked[-1]}:" in prompt
     assert llm_policy.usage_report(db, world)["today"]["by_feature"]["commentary"]["calls"] == 1
+
+
+def test_a_key_match_costs_one_call_for_booth_and_report(db, llm_on):
+    world, fed, title, roster = _setup(db)
+    llm_on.switch_on()
+    llm_policy.set_settings(world, {
+        "mode": "key_moments", "overrides": {f: f == "commentary" for f in llm_policy.FEATURES}})
+    with llm_policy.world_scope(db, world):
+        _play(db, world, fed, roster[2:4])
+        assert llm_on.calls == []  # an ordinary TV match costs nothing until someone watches it
+        _play(db, world, fed, roster[:2], title=title, name="Title Night")
+    assert len(llm_on.calls) == 1
+
+
+@pytest.mark.parametrize("reply", [
+    "", "RECAP: only a recap", "REPORT: short", "REPORT: " + "x" * 5000])
+def test_a_missing_or_silly_report_is_left_out(reply):
+    assert commentary_service.parse_report(reply) is None
 
 
 def test_world_with_the_llm_off_gets_templates_and_spends_nothing(db, llm_on):

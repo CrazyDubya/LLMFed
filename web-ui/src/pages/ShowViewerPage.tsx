@@ -3,7 +3,13 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
-import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, ApiError, type HouseShowReport, type MatchCommentary, type MyStars as Rating, type ShowSummary, type SlotFormat } from '../api/client';
+import GuestBooth from '../components/GuestBooth';
+import MyStars from '../components/MyStars';
+import RadioMode from '../components/RadioMode';
+import RingView from '../components/RingView';
+import RevoicePanel from '../components/RevoicePanel';
+import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
@@ -13,6 +19,7 @@ import { linesBySpot } from '../utils/commentary';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
+import { loadMatch } from '../utils/loadMatch';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
@@ -43,6 +50,7 @@ interface MatchResult {
   crowd_heat: number;
   duration_minutes: number | null;
   is_completed: boolean;
+  my_stars?: Rating | null;
 }
 
 interface PlayByPlaySpot {
@@ -59,12 +67,14 @@ interface PlayByPlaySpot {
   highlight_tier: number;
   description: string;
   phase?: string;
+  attacker?: string | null;
+  defender?: string | null;
 }
 
 type PlayByPlayState =
   | { status: 'loading' | 'error' }
   | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null; story: MatchStory | null;
-      order: MatchOrder | null };
+      order: MatchOrder | null; highlightsKept: boolean };
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
@@ -98,13 +108,19 @@ export default function ShowViewerPage() {
   const matchQueries = useQueries({
     queries: matchIds.map(matchId => ({
       queryKey: [...cardQueryKey, 'match', matchId],
-      queryFn: ({ signal }): Promise<MatchResult> => api.getMatch(matchId, signal),
+      queryFn: ({ signal }): Promise<MatchResult> => loadMatch(showId!, matchId, signal),
       retry: false,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     })),
   });
   const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
+  // Keep your new stars with the match, so coming back to the show doesn't bring the old ones.
+  const keepStars = (matchId: string, stars: Rating) => {
+    const queryKey = [...cardQueryKey, 'match', matchId];
+    void queryClient.cancelQueries({ queryKey }).then(() =>
+      queryClient.setQueryData<MatchResult>(queryKey, match => match && { ...match, my_stars: stars }));
+  };
   const hasCompletedMatch = matchQueries.some(q => q.data?.is_completed);
   const { data: audience } = useQuery({
     queryKey: ['federation-audience-current', showData?.world_id, showData?.federation_id],
@@ -147,6 +163,7 @@ export default function ShowViewerPage() {
           commentary: data.commentary ?? null,
           story: data.story ?? null,
           order: data.order ?? null,
+          highlightsKept: data.highlights_kept ?? false,
         },
       }));
     } catch {
@@ -260,6 +277,10 @@ export default function ShowViewerPage() {
           </div>
         )}
 
+        {showId && showData?.is_completed && !watchWorldId && (
+          <Boundary name="re-voice"><RevoicePanel showId={showId} onChanged={() => setPlayByPlay({})} /></Boundary>
+        )}
+
         {segments.map((seg, idx) => {
           const matchQuery = seg.match_id ? matchesById.get(seg.match_id) : undefined;
           const match = matchQuery?.isError ? undefined : matchQuery?.data;
@@ -346,6 +367,9 @@ export default function ShowViewerPage() {
                           fanMix={fanMix}
                         />
 
+                        <Boundary name="your stars"><MyStars matchId={match.id} given={match.my_stars}
+                          onRated={stars => keepStars(match.id, stars)} /></Boundary>
+
                         {/* Play-by-play controls */}
                         <div className="flex gap-2 mt-3">
                           <button
@@ -403,6 +427,10 @@ export default function ShowViewerPage() {
                                   Commentary
                                 </label>
                               )}
+                              {!replay.spots.some(spot => spot.move_type === 'scene') && (
+                                <Boundary name="ring view"><RingView spots={replay.spots} people={seg.participants.filter(p => p.role === 'competitor').map(p => ({ id: p.wrestler_id, name: p.name, team: p.team }))} /></Boundary>
+                              )}
+                              <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
                                   <p className="text-xs text-gray-500">
@@ -414,6 +442,11 @@ export default function ShowViewerPage() {
                                     </p>
                                   ))}
                                 </section>
+                              )}
+                              {replay.highlightsKept && (
+                                <p className="mt-2 text-xs text-gray-400">
+                                  Matches over a year old keep their highlights only, unless they were classics.
+                                </p>
                               )}
                               <div className="mt-2 space-y-1 max-h-96 overflow-y-auto">
                                 {replay.spots
@@ -481,6 +514,14 @@ export default function ShowViewerPage() {
                                   <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}
                                 </p>
                               )}
+                              {booth?.report && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Match report:</span> {booth.report}
+                                </p>
+                              )}
+                              <Boundary name="guest booth">
+                                <GuestBooth matchId={match.id} guests={replay.commentary?.guests ?? []} canCall={!watchWorldId} />
+                              </Boundary>
                             </div>
                           );
                         })()}
