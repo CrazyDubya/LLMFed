@@ -10,13 +10,15 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from api_gateway import tries
+from api_gateway.limiter import limiter
 from api_gateway.main import app
 
 client = TestClient(app, base_url="http://localhost")
 
 
 @pytest.fixture(autouse=True)
-def fresh_counts():
+def fresh_counts(monkeypatch):
+    monkeypatch.setattr(limiter, "enabled", False)
     tries.passwords.clear()
     tries.signup_codes.clear()
     yield
