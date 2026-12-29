@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import (
+    require_federation_write_access,
+    require_world_write_access,
+    require_wrestlers_in_federation,
+)
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     StorylineCreate, StorylineAdvance, StorylineResponse, FeudStoryResponse,
@@ -57,10 +61,40 @@ def _storyline_response(storyline: StorylineDB, participants: list, today: Optio
     )
 
 
+def _require_storyline_write_access(
+    db: Session,
+    user: TokenData,
+    storyline: StorylineDB,
+    parts: Optional[list] = None,
+) -> Optional[str]:
+    """Require write access to a storyline and return the scoped federation ID (None for unscoped admin)."""
+    if storyline.federation_id:
+        return require_federation_write_access(
+            db, user, storyline.world_id, storyline.federation_id,
+        )
+    if user.role == "admin":
+        return None
+    caller_fed_id = require_federation_write_access(
+        db, user, storyline.world_id, None, allow_default=True,
+    )
+    if parts is None:
+        parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline.id).all()
+    if not parts:
+        raise HTTPException(
+            status_code=403,
+            detail="Only an admin can modify an unscoped storyline with no participants",
+        )
+    require_wrestlers_in_federation(
+        db, user, storyline.world_id, caller_fed_id,
+        [p.wrestler_id for p in parts],
+    )
+    return caller_fed_id
+
+
 def _can_edit_storyline(db: Session, user: TokenData, storyline: StorylineDB) -> bool:
     """Whether the current user has write access to mutate this storyline."""
     try:
-        require_world_write_access(db, user, storyline.world_id, storyline.federation_id)
+        _require_storyline_write_access(db, user, storyline)
         return True
     except HTTPException:
         return False
@@ -147,6 +181,7 @@ def api_create_storyline(
     from game_service.storyline_service import (
         create_storyline as sl_create,
         normalize_storyline_type,
+        validate_storyline_wrestler_ids,
     )
     try:
         world = get_world(db, world_id)
@@ -154,13 +189,31 @@ def api_create_storyline(
         raise HTTPException(status_code=404, detail=str(e))
 
     federation_id = data.federation_id
-    if not federation_id:
+    if not federation_id and data.wrestler_ids:
         contract = db.query(ContractDB).filter_by(
-            wrestler_id=data.wrestler_ids[0], status="active"
+            wrestler_id=data.wrestler_ids[0], world_id=world_id, status="active"
         ).first()
         federation_id = contract.federation_id if contract else None
 
-    require_world_write_access(db, current_user, world_id, federation_id)
+    resolved_federation_id = require_federation_write_access(
+        db, current_user, world_id, federation_id, allow_default=True,
+    )
+
+    try:
+        participant_ids = validate_storyline_wrestler_ids(data.wrestler_ids)
+    except ValueError as e:
+        _handle_value_error(e)
+
+    found_count = db.query(GameWrestlerDB.id).filter(
+        GameWrestlerDB.world_id == world_id,
+        GameWrestlerDB.id.in_(participant_ids),
+    ).count() if participant_ids else 0
+    if found_count != len(participant_ids):
+        raise HTTPException(status_code=400, detail="Wrestler not found in this world")
+
+    require_wrestlers_in_federation(
+        db, current_user, world_id, resolved_federation_id, data.wrestler_ids,
+    )
 
     from game_service import respect_service
     if len(data.wrestler_ids) >= 2:
@@ -173,7 +226,7 @@ def api_create_storyline(
         normalized_type = normalize_storyline_type(data.storyline_type, strict=True)
         with llm_policy.world_scope(db, world):
             storyline = sl_create(
-                db, world_id, federation_id,
+                db, world_id, resolved_federation_id,
                 wrestler_ids=data.wrestler_ids,
                 storyline_type=normalized_type,
                 name=data.name,
@@ -200,12 +253,37 @@ def api_advance_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Edit a storyline, advance its status, boost its heat, or resolve it."""
-    from game_service.storyline_service import update_storyline as sl_update
+    from game_service.storyline_service import (
+        update_storyline as sl_update,
+        validate_storyline_wrestler_ids,
+    )
 
     storyline = lookups.by_id(db, StorylineDB, storyline_id)
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
-    require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)
+    parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+    effective_federation_id = _require_storyline_write_access(db, current_user, storyline, parts)
+
+    if data.participants is not None:
+        raw_participant_ids = [
+            p if isinstance(p, str) else p.wrestler_id
+            for p in data.participants
+        ]
+        try:
+            participant_ids = validate_storyline_wrestler_ids(raw_participant_ids)
+        except ValueError as e:
+            _handle_value_error(e)
+
+        found_count = db.query(GameWrestlerDB.id).filter(
+            GameWrestlerDB.world_id == storyline.world_id,
+            GameWrestlerDB.id.in_(participant_ids),
+        ).count() if participant_ids else 0
+        if found_count != len(participant_ids):
+            raise HTTPException(status_code=400, detail="Wrestler not found in this world")
+
+        require_wrestlers_in_federation(
+            db, current_user, storyline.world_id, effective_federation_id, participant_ids,
+        )
 
     try:
         world = get_world(db, storyline.world_id)
