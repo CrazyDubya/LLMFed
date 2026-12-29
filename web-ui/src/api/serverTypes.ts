@@ -1440,6 +1440,22 @@ export interface ShowCardResponse {
   hype?: HypePackage[];
 }
 
+export interface ShowMatchResult {
+  id: string;
+  match_type: string;
+  stipulation: string | null;
+  is_title_match: boolean;
+  winner_id: string | null;
+  finish_type: string | null;
+  finish_description: string | null;
+  match_rating: number | null;
+  crowd_heat: number;
+  duration_minutes: number | null;
+  is_completed: boolean;
+  participants?: MatchParticipantSummary[];
+  my_stars?: Record<string, unknown> | null;
+}
+
 export interface ShowPresetResponse {
   id: string;
   name: string;
