@@ -3039,6 +3039,10 @@ export interface LLMUsageReport {
   server_enabled: boolean;
   provider: { available: boolean; provider?: string; reason?: string; detail?: string };
   using_templates: boolean;
+  /** The most one world may spend a day on this server; null when that's up to its host. */
+  world_budget_max_usd?: number | null;
+  /** The whole server has spent its AI budget for today. */
+  server_budget_reached?: boolean;
   today: LLMUsageDay & {
     budget_usd: number | null;
     remaining_usd: number | null;
@@ -3452,6 +3456,16 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
+  changePassword: (data: { current_password: string; new_password: string }) =>
+    request<{ access_token: string; refresh_token?: string; user: User }>('/auth/password', {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
+  resetPassword: (data: { code: string; new_password: string }) =>
+    request<{ access_token: string; refresh_token?: string; user: User }>('/auth/password/reset', {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
   getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
 
   // Worlds
@@ -3795,6 +3809,10 @@ export const api = {
         ...(kind === 'signing' && ends ? { ends } : {}), ...(group ?? {}),
       }),
     }),
+
+  /** Every match on a show, as getMatch gives them, each with your own stars. */
+  getShowResults: (showId: string) =>
+    request<any[]>(`/shows/${showId}/results`),
 
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),

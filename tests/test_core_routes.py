@@ -200,12 +200,23 @@ class TestHealthRoutes:
         assert "version" in body
         assert "services" in body
 
-    def test_metrics_endpoint(self):
+    @pytest.mark.parametrize("path", ["/metrics", "/health/llm", "/metrics/performance"])
+    def test_the_servers_own_numbers_are_for_admins(self, path):
+        assert client.get(path).status_code == 403
+
+    def test_metrics_endpoint(self, as_admin):
         resp = client.get("/metrics/performance")
         assert resp.status_code == 200
         body = resp.json()
         assert "endpoints" in body
         assert "timestamp" in body
+
+    def test_requests_are_measured_by_route_not_by_address(self, as_admin):
+        client.get("/game/worlds/one-world")
+        client.get("/no/such/one-world")
+        measured = client.get("/metrics/performance").json()["endpoints"]
+        assert "GET /game/worlds/{world_id}" in measured
+        assert not [name for name in measured if "one-world" in name]
 
     def test_metrics_reset_is_for_admins(self):
         assert client.post("/metrics/performance/reset").status_code == 403
@@ -214,6 +225,57 @@ class TestHealthRoutes:
         resp = client.post("/metrics/performance/reset")
         assert resp.status_code == 200
         assert resp.json()["message"] == "Metrics reset successfully"
+
+    def test_system_metrics_and_llm_health_require_auth(self):
+        anon_client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
+        assert anon_client.get("/metrics").status_code == 401
+        assert anon_client.get("/health/llm").status_code == 401
+        # Public liveness probes remain accessible without authentication.
+        assert anon_client.get("/health").status_code == 200
+        assert anon_client.get("/").status_code == 200
+
+    def test_system_metrics_and_llm_health_require_admin(self):
+        assert client.get("/metrics").status_code == 403
+        assert client.get("/health/llm").status_code == 403
+
+    def test_system_metrics_and_llm_health_allow_admin(self, as_admin):
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        metrics_body = metrics_resp.json()
+        assert "timestamp" in metrics_body
+        assert "websocket" in metrics_body
+
+        health_resp = client.get("/health/llm")
+        assert health_resp.status_code == 200
+        health_body = health_resp.json()
+        assert "status" in health_body
+
+    def test_system_metrics_and_llm_health_sanitize_errors(self, as_admin, monkeypatch):
+        from api_gateway.dependencies import get_llm_dependency
+
+        class _ExplodingLLM:
+            provider_name = "test-provider"
+            model = "test-model"
+
+            def get_budget_summary(self):
+                raise RuntimeError("sensitive-internal-budget-error")
+
+            @property
+            def provider(self):
+                raise RuntimeError("sensitive-internal-provider-error")
+
+        monkeypatch.setitem(app.dependency_overrides, get_llm_dependency, lambda: _ExplodingLLM())
+
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        assert metrics_resp.json()["llm_budget"] == {"error": "unavailable"}
+        assert "sensitive-internal-budget-error" not in metrics_resp.text
+
+        health_resp = client.get("/health/llm")
+        assert health_resp.status_code == 200
+        assert health_resp.json()["status"] == "unavailable"
+        assert health_resp.json()["detail"] == "LLM provider unavailable"
+        assert "sensitive-internal-provider-error" not in health_resp.text
 
 
 # ---------------------------------------------------------------------------

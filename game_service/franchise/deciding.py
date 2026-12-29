@@ -14,8 +14,7 @@ thing in both.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 FACTORS = ("money", "quality", "stars", "prestige", "loyalty", "youth", "growth", "tradition")
 FACTOR_WORDS = {
@@ -28,27 +27,24 @@ MAX_WEIGHT = 10
 TASTE = 0.12
 
 
-@dataclass(frozen=True)
-class Option:
-    """One thing the franchise could do."""
+class Option(NamedTuple):
+    """One thing the franchise could do. A tuple, because a long run makes a few million of these."""
     key: str
     label: str
-    gives: Mapping[str, float] = field(default_factory=dict)
+    gives: Mapping[str, float] = {}
     risk: float = 0.0
     move: Optional[str] = None  # what carries it out (game_service.franchise.moves)
-    params: Mapping[str, Any] = field(default_factory=dict)
+    params: Mapping[str, Any] = {}
     blocked: Optional[str] = None  # why it can't be picked, in plain words
 
 
-@dataclass(frozen=True)
-class Weighed:
+class Weighed(NamedTuple):
     option: Option
     score: Optional[float]  # None when it was ruled out
     parts: Mapping[str, float]
 
 
-@dataclass(frozen=True)
-class Decision:
+class Decision(NamedTuple):
     kind: str
     chosen: Optional[Option]
     weighed: List[Weighed]  # best first, then the ones ruled out
@@ -82,13 +78,8 @@ def weigh(option: Option, weights: Mapping[str, float], boldness: float,
 
 
 def decide(kind: str, options: Sequence[Option], weights: Mapping[str, float], boldness: float,
-           rng: random.Random, lean: Optional[Mapping[str, float]] = None, tell: bool = True) -> Decision:
-    """Pick the best option that isn't ruled out. ``chosen`` is None when every one is.
-
-    ``tell`` False makes the same pick and keeps nothing about it, for runs of a million seasons.
-    """
-    if not tell:
-        return Decision(kind, _pick(options, weights, boldness, rng, lean), [], "")
+           rng: random.Random, lean: Optional[Mapping[str, float]] = None) -> Decision:
+    """Pick the best option that isn't ruled out. ``chosen`` is None when every one is."""
     open_, shut = [], []
     for option in options:
         if option.blocked:
@@ -101,18 +92,26 @@ def decide(kind: str, options: Sequence[Option], weights: Mapping[str, float], b
     return Decision(kind, chosen, open_ + shut, explain(open_, shut))
 
 
-def _pick(options: Sequence[Option], weights: Mapping[str, float], boldness: float, rng: random.Random,
-          lean: Optional[Mapping[str, float]]) -> Optional[Option]:
-    """What :func:`decide` would choose. The same sums in the same order, so the answer never differs."""
+def scaled(weights: Mapping[str, float]) -> Dict[str, float]:
+    """What each factor counts for next to an ordinary one, as :func:`weigh` works it out."""
+    return {factor: float(weight) / DEFAULT_WEIGHT for factor, weight in weights.items()}
+
+
+def pick(options: Sequence[Option], cares: Mapping[str, float], boldness: float, rng: random.Random,
+         lean: Mapping[str, float]) -> Optional[Option]:
+    """What :func:`decide` would choose, keeping nothing about it, for runs of a million seasons.
+
+    The same sums in the same order, so the answer never differs. ``cares`` is :func:`scaled` weights.
+    """
     best, top, care = None, 0.0, 1.0 - float(boldness) / MAX_WEIGHT
     for option in options:
         if option.blocked:
             continue
         score = 0
         for factor, value in option.gives.items():
-            score += float(weights.get(factor, DEFAULT_WEIGHT)) / DEFAULT_WEIGHT * float(value) * (float(lean.get(factor, 1.0)) if lean else 1.0)
+            score += cares.get(factor, 1.0) * value * lean.get(factor, 1.0)
         if option.risk:
-            score += -float(option.risk) * care
+            score += -option.risk * care
         score += rng.random() * TASTE
         if best is None or score > top or score == top and option.key < best.key:
             best, top = option, score
