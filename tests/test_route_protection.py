@@ -68,6 +68,7 @@ SPECTATOR_READS = {
     ("GET", "/game/matches/{match_id}"),
     ("GET", "/game/matches/{match_id}/play-by-play"),
     ("GET", "/game/shows/{show_id}/card"),
+    ("GET", "/game/shows/{show_id}/results"),  # the matches above, all of a show at once
     ("GET", "/game/shows/{show_id}/page"),
     ("GET", "/game/shows/{show_id}/results-sheet"),  # the show page written out as text
     ("GET", "/game/stables/{stable_id}"),
