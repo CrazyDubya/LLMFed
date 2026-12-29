@@ -4,23 +4,31 @@ import { getErrorMessage } from '../utils/errors';
 
 const CHOICES = Array.from({ length: 11 }, (_, i) => i / 2);
 
-/** Your own rating of a match, next to the game's. */
-export default function MyStars({ matchId }: { matchId: string }) {
-  const [rating, setRating] = useState<Rating | null>(null);
+/** Your own rating of a match, next to the game's. Asks for it unless it's given (null when you can't rate it). */
+export default function MyStars({ matchId, given, onRated }: {
+  matchId: string; given?: Rating | null; onRated?: (rating: Rating) => void;
+}) {
+  const [rating, setRating] = useState<Rating | null>(given ?? null);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (given !== undefined) {
+      setRating(given);
+      return;
+    }
     const controller = new AbortController();
     api.getMyStars(matchId, controller.signal)
       .then(data => { if (!controller.signal.aborted && data?.match_id) setRating(data); })
       .catch(() => { /* not a match you can rate */ });
     return () => controller.abort();
-  }, [matchId]);
+  }, [matchId, given]);
 
   if (!rating) return null;
   const give = async (value: string) => {
     setError('');
     try {
-      setRating(await api.rateMatch(matchId, value === '' ? null : Number(value)));
+      const rated = await api.rateMatch(matchId, value === '' ? null : Number(value));
+      setRating(rated);
+      onRated?.(rated);
     } catch (e) {
       setError(getErrorMessage(e));
     }
