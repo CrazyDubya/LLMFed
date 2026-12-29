@@ -16,6 +16,7 @@ from datetime import date
 from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Query, Session, aliased, selectinload
 
+from game_service import lookups
 from game_service.lifecycle_constants import INTENT_MAX_MATCHES_PER_SHOW
 from game_service.world_service import calculate_venue_cost, lock_world_for_tick
 from models.game_models import (
@@ -457,12 +458,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
 
     if len(set(wrestler_ids)) != len(wrestler_ids):
         raise ValueError("Match participants must be distinct")
-    wrestlers = {
-        w.id: w for w in db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_(wrestler_ids),
-            GameWrestlerDB.world_id == world_id,
-        )
-    }
+    wrestlers = {wid: w for wid, w in lookups.by_ids(db, GameWrestlerDB, wrestler_ids).items()
+                 if w.world_id == world_id}
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
@@ -852,9 +849,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         raise ValueError("Cannot book segments on a completed show")
     if show.is_canceled:
         raise ValueError("Cannot book segments on a canceled show")
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == show.federation_id
-    ).first()
+    fed = lookups.by_id(db, GameFederationDB, show.federation_id)
     if not fed:
         return []
 
@@ -950,24 +945,22 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     card_priority: dict = {seg.id: 4_000 for seg in crown_segments}  # high on the card, under the main event
 
     # Storyline-aware booking: feuding wrestlers should face each other
-    from models.game_models import StorylineDB, StorylineParticipantDB
+    from game_service import storyline_service
+    from models.game_models import StorylineDB
     active_storylines = db.query(StorylineDB).filter(
         StorylineDB.federation_id == fed.id,
         StorylineDB.status.in_(["active", "climax"]),
     ).order_by(StorylineDB.heat.desc()).all()
 
     storyline_matches_booked = 0
+    casts = storyline_service.casts(db, [sl.id for sl in active_storylines])
+    by_id = {w.id: w for w in wrestlers}
     for sl in active_storylines:
         if storyline_matches_booked >= MAX_STORYLINE_MATCHES_PER_SHOW:
             break  # Max 2 storyline matches per weekly show
-        parts = db.query(StorylineParticipantDB).filter(
-            StorylineParticipantDB.storyline_id == sl.id,
-        ).all()
-        sl_wrestler_ids = [p.wrestler_id for p in parts]
         # Find available pairs from the storyline
-        available = [wid for wid in sl_wrestler_ids
+        available = [wid for wid in casts.get(sl.id, [])
                      if wid in wrestler_ids and wid not in used]
-        by_id = {w.id: w for w in wrestlers}
         pair = next(((a, b) for i, a in enumerate(available) for b in available[i + 1:]
                      if a in by_id and b in by_id
                      and divisions.can_face(by_id[a], by_id[b], mixed)), None)
@@ -1070,7 +1063,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # agent challenges and title shots) get booked here, up to
     # INTENT_MAX_MATCHES_PER_SHOW per show and one per player per show.
     from game_service import intent_service
-    world = db.query(WorldDB).filter(WorldDB.id == show.world_id).first()
+    world = lookups.by_id(db, WorldDB, show.world_id)
     if world is not None:
         intent_service.migrate_legacy_requests(db, world)
     player_match_booked = False
@@ -1472,7 +1465,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             title_id = None
         champ = None
         if title_id:
-            champ = db.query(ChampionshipDB).filter(ChampionshipDB.id == title_id).first()
+            champ = lookups.by_id(db, ChampionshipDB, title_id)
 
         if champ and champ.current_holder_id in me_available:
             holder = wrestler_map[champ.current_holder_id]
