@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import sqlite3
@@ -21,7 +22,8 @@ CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
 REPAIR_REVISION = "2ad71a0cb6e4"
-INDEX_MATCH_LOOKUPS_REVISION = "d7b2f4a9c613"
+DREAM_MATCHES_REVISION = "e3b8f1a6c2d9"
+HASH_API_KEYS_REVISION = "f9a4c7e2b1d8"
 
 
 def alembic(db_url, *args):
@@ -285,10 +287,44 @@ def test_upgrade_master_database(tmp_path, revision):
             ]
 
 
+def test_existing_plaintext_api_keys_are_hashed_in_place(tmp_path):
+    db_path = tmp_path / "api-keys.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", DREAM_MATCHES_REVISION)
+
+    raw_key = "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5zA7bC9dE1fG3"
+    expected_digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    already_hashed = hashlib.sha256(b"already-hashed-key").hexdigest()
+
+    with sqlite3.connect(db_path) as db:
+        db.executemany(
+            "INSERT INTO users (id, email, username, password_hash, api_key) VALUES (?, ?, ?, 'x', ?)",
+            [
+                ("u_plain", "plain@example.test", "plain", raw_key),
+                ("u_hashed", "hashed@example.test", "hashed", already_hashed),
+                ("u_none", "none@example.test", "none", None),
+                ("u_blank", "blank@example.test", "blank", "   "),
+            ],
+        )
+
+    alembic(db_url, "upgrade", "head")
+    assert_at_single_head(db_url, db_path)
+
+    with sqlite3.connect(db_path) as db:
+        stored = dict(db.execute("SELECT id, api_key FROM users").fetchall())
+
+    assert stored == {
+        "u_plain": expected_digest,
+        "u_hashed": already_hashed,
+        "u_none": None,
+        "u_blank": None,
+    }
+
+
 def test_snapshot_wrestler_index_upgrade_and_downgrade(tmp_path):
     db_path = tmp_path / "wrestler-index.db"
     db_url = f"sqlite:///{db_path}"
-    alembic(db_url, "upgrade", INDEX_MATCH_LOOKUPS_REVISION)
+    alembic(db_url, "upgrade", HASH_API_KEYS_REVISION)
     with sqlite3.connect(db_path) as db:
         db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
         db.execute(
@@ -308,7 +344,7 @@ def test_snapshot_wrestler_index_upgrade_and_downgrade(tmp_path):
             ('{"wrestlers": {}, "stats": {}}',),
         )
 
-    alembic(db_url, "downgrade", INDEX_MATCH_LOOKUPS_REVISION)
+    alembic(db_url, "downgrade", HASH_API_KEYS_REVISION)
     with sqlite3.connect(db_path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(world_snapshots)")}
         assert "wrestler_index" not in columns
