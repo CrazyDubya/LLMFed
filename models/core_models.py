@@ -37,6 +37,7 @@ class UserDB(Base):
     password_hash = Column(String(255), nullable=False)
     display_name = Column(String(100), nullable=True)
     role = Column(String(20), nullable=False, default="player")
+    # Stores the lowercase 64-character SHA-256 hex digest of the user's API key.
     api_key = Column(String(64), nullable=True, unique=True, index=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=_utc_now)
