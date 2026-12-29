@@ -118,8 +118,8 @@ def test_create_storyline_missing_world(storyline_api):
     assert response.json()["message"] == "World not found"
 
 
-def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
-    client, sessions, _ = storyline_api
+def test_create_storyline_rejects_wrestler_from_another_world(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
     with sessions.begin() as db:
         db.add(WorldDB(id="other-world", name="Other World"))
         db.add(GameWrestlerDB(id="visitor", world_id="other-world", name="The Visitor"))
@@ -138,8 +138,8 @@ def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
         assert db.query(StorylineDB).count() == 0
 
 
-def test_create_storyline_returns_saved_body(storyline_api):
-    client, sessions, _ = storyline_api
+def test_create_storyline_returns_saved_body(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
     response = client.post("/game/worlds/story-world/storylines", json={
         "name": "Bad Blood", "description": "A rivalry", "wrestler_ids": ["hero", "villain"],
     })
@@ -205,10 +205,12 @@ def test_promoter_creates_storyline_with_distinct_wrestlers(promoter_storyline_a
 
 
 @pytest.mark.parametrize("with_participants", [False, True])
-def test_update_storyline_returns_saved_status(storyline_api, with_participants):
-    client, sessions, _ = storyline_api
+def test_update_storyline_returns_saved_status(promoter_storyline_api, with_participants):
+    client, sessions = promoter_storyline_api
     with sessions() as db:
-        db.add(StorylineDB(id="story", world_id="story-world", name="Bad Blood"))
+        db.add(StorylineDB(
+            id="story", world_id="story-world", federation_id="story-fed", name="Bad Blood",
+        ))
         if with_participants:
             db.add(StorylineParticipantDB(storyline_id="story", wrestler_id="hero", role="protagonist"))
         db.commit()
@@ -223,8 +225,8 @@ def test_update_storyline_returns_saved_status(storyline_api, with_participants)
 
 
 @pytest.mark.parametrize("live_status", ["brewing", "active", "climax"])
-def test_wrestler_active_storylines_excludes_resolved_feud(storyline_api, live_status):
-    client, sessions, _ = storyline_api
+def test_wrestler_active_storylines_excludes_resolved_feud(promoter_storyline_api, live_status):
+    client, sessions = promoter_storyline_api
     wrestler_ids = ["hero", "villain"]
     created = client.post("/game/worlds/story-world/storylines", json={
         "name": "Bad Blood", "wrestler_ids": wrestler_ids,
