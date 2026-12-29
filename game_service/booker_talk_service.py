@@ -101,17 +101,32 @@ def _open_request(db: Session, wrestler_id: str) -> Optional[WrestlerIntentDB]:
     ).order_by(WrestlerIntentDB.created_date.desc()).first()
 
 
+def _has_active_tag_partner(db: Session, world_id: str, federation_id: str, wrestler: GameWrestlerDB,
+                            title: Optional[ChampionshipDB] = None) -> bool:
+    from game_service import tag_team_service
+    team = tag_team_service.active_team_for(db, world_id, wrestler.id, federation_id)
+    if team is None:
+        return False
+    if title is None:
+        return True
+    partner_id = tag_team_service.partner_of(team, wrestler.id)
+    partner = db.get(GameWrestlerDB, partner_id) if partner_id else None
+    return partner is not None and divisions.fits_title(partner, title)
+
+
 def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB,
                championship_id: Optional[str]) -> ChampionshipDB:
     if championship_id:
         title = db.get(ChampionshipDB, championship_id)
-        if title is None or title.federation_id != federation_id or not title.is_active or title.is_tag_team:
-            raise ValueError("Pick one of your promotion's singles titles.")
+        if title is None or title.federation_id != federation_id or not title.is_active:
+            raise ValueError("Pick one of your promotion's active titles.")
+        if title.is_tag_team and not _has_active_tag_partner(db, world.id, federation_id, wrestler, title):
+            raise ValueError("You need an active tag team partner on this roster to challenge for a tag title.")
     else:
         title = next((t for t in titles_for(db, world, federation_id, wrestler)), None)
         if title is None:
             raise ValueError("There's no title here you could challenge for.")
-    if title.current_holder_id == wrestler.id:
+    if title.is_held_by(wrestler.id):
         raise ValueError(f"You already hold the {title.name}.")
     if not divisions.fits_title(wrestler, title):
         raise ValueError(f"The {title.name} isn't in your division.")
@@ -121,9 +136,16 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
 def titles_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> List[ChampionshipDB]:
     rows = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False),
+        ChampionshipDB.is_active.is_(True),
     ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
-    return [t for t in rows if t.current_holder_id != wrestler.id and divisions.fits_title(wrestler, t)]
+    out: List[ChampionshipDB] = []
+    for t in rows:
+        if t.is_held_by(wrestler.id) or not divisions.fits_title(wrestler, t):
+            continue
+        if t.is_tag_team and not _has_active_tag_partner(db, world.id, federation_id, wrestler, t):
+            continue
+        out.append(t)
+    return out
 
 
 def _target(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB, ask: str,

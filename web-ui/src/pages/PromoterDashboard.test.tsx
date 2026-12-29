@@ -264,16 +264,17 @@ it('shows the reigning champion and distinguishes vacant titles', async () => {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
 
-  const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
-  expect(title('World Championship').getByText('Ivy Steel')).toBeDefined();
-  expect(title('World Championship').getByText('Prestige: 50 | Defenses: 3')).toBeDefined();
-  expect(title('Television Championship').getByText('Vacant')).toBeDefined();
-  expect(title('Openweight Championship').getByText('Nova Reyes')).toBeDefined();
-  expect(title('National Championship').getByText('Unknown')).toBeDefined();
+  const row = (name: string) => within(screen.getByRole('cell', { name }).closest('tr')!);
+  expect(row('World Championship').getByText('Ivy Steel')).toBeDefined();
+  expect(row('World Championship').getByText('50')).toBeDefined();
+  expect(row('World Championship').getByText('3')).toBeDefined();
+  expect(row('Television Championship').getByText('Vacant')).toBeDefined();
+  expect(row('Openweight Championship').getByText('Nova Reyes')).toBeDefined();
+  expect(row('National Championship').getByText('Unknown')).toBeDefined();
   expect(screen.getAllByText('Vacant')).toHaveLength(1);
 });
 
-it('loads reign history only when a title disclosure opens', async () => {
+it('loads reign history in the inspection drawer for the selected title', async () => {
   const historyPath = (id: string) => `/game/championships/${id}/history`;
   let tvHistoryFails = true;
   let worldChampion = { current_holder_id: 'nova', defenses: 1 };
@@ -313,12 +314,7 @@ it('loads reign history only when a title disclosure opens', async () => {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
   const historyRequests = () => fetchMock.mock.calls.map(([path]) => path).filter(path => path.endsWith('/history'));
-  expect(historyRequests()).toEqual([]);
 
-  const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
-  const worldToggle = title('World Championship').getByRole('button', { name: 'Show reign history' });
-  fireEvent.click(worldToggle);
-  expect(worldToggle.getAttribute('aria-expanded')).toBe('true');
   const reigns = within(await screen.findByRole('list', { name: 'World Championship reign history' }))
     .getAllByRole('listitem').map(item => item.textContent);
   expect(reigns).toEqual([
@@ -327,22 +323,23 @@ it('loads reign history only when a title disclosure opens', async () => {
   ]);
   expect(historyRequests()).toEqual([historyPath('world')]);
 
-  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Show reign history' }));
-  expect((await title('Television Championship').findByRole('alert')).textContent).toContain('History unavailable');
+  const drawer = () => within(screen.getByRole('complementary', { name: 'Championship inspection drawer' }));
+  fireEvent.click(screen.getByRole('cell', { name: 'Television Championship' }));
+  expect((await drawer().findByRole('alert')).textContent).toContain('History unavailable');
   tvHistoryFails = false;
-  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Retry' }));
-  expect(await title('Television Championship').findByText('No reigns recorded yet.')).toBeDefined();
-  expect(title('Television Championship').queryByRole('alert')).toBeNull();
+  fireEvent.click(drawer().getByRole('button', { name: 'Retry' }));
+  expect(await drawer().findByText('No reigns recorded yet.')).toBeDefined();
+  expect(drawer().queryByRole('alert')).toBeNull();
 
+  fireEvent.click(screen.getByRole('cell', { name: 'World Championship' }));
+  await screen.findByRole('list', { name: 'World Championship reign history' });
   worldChampion = { current_holder_id: 'nova', defenses: 2 };
   await act(async () => Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: 2 }) }));
-  await title('World Championship').findByText('Prestige: 50 | Defenses: 2');
+  const worldRow = () => within(screen.getByRole('cell', { name: 'World Championship' }).closest('tr')!);
+  await worldRow().findByText('2');
   await vi.waitFor(() => expect(historyRequests()).toEqual([
-    historyPath('world'), historyPath('tv'), historyPath('tv'), historyPath('world'),
+    historyPath('world'), historyPath('tv'), historyPath('tv'), historyPath('world'), historyPath('world'),
   ]));
-
-  fireEvent.click(title('World Championship').getByRole('button', { name: 'Hide reign history' }));
-  expect(screen.queryByRole('list', { name: 'World Championship reign history' })).toBeNull();
 });
 
 it('shows a newly booked show with its Build Card action after the dashboard reloads', async () => {

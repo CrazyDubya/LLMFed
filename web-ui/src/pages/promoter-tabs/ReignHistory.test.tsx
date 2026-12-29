@@ -52,3 +52,18 @@ it('keeps the current status and only shows the recorded win reason for an activ
   expect(reign.getByText('Won by: Submission')).toBeTruthy();
   expect(reign.queryByText(/^Ended by:/)).toBeNull();
 });
+
+it('displays tag team name and both co-champions for tag title reigns', async () => {
+  const reign = await openReignHistory({
+    wrestler_id: 'w1',
+    wrestler_name: 'Marcus Vance',
+    wrestler2_id: 'w2',
+    wrestler2_name: 'Viktor Kaine',
+    tag_team_id: 't1',
+    tag_team_name: 'Iron Curtain',
+    how_won: 'awarded',
+  });
+  expect(reign.getByText('Iron Curtain')).toBeTruthy();
+  expect(reign.getByText(/Marcus Vance & Viktor Kaine/)).toBeTruthy();
+});
+
