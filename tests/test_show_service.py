@@ -535,7 +535,7 @@ class TestNPCBooking:
             assert [seg.position for seg in card] == list(range(1, len(card) + 1))
         else:
             assert segments == []
-            assert len(statements) == 2
+            assert len(statements) == 1
 
     @pytest.mark.parametrize("main_event", [False, True], ids=["undercard", "main-event"])
     @pytest.mark.parametrize("available_count", [4, 3], ids=["complete-pairs", "injured-partner"])

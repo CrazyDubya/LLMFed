@@ -579,7 +579,7 @@ class TestWorldTicker:
             sqlalchemy_event.remove(engine, "before_cursor_execute", count_selects)
 
         assert match.is_completed
-        assert counts == {"manager_clients": 2, "managers": int(bonds != "inactive")}
+        assert counts == {"manager_clients": 2 if standalone else 1, "managers": int(bonds != "inactive")}
         assert sorted(
             (ctx.client_wrestler_id, ctx.manager_id, ctx.specialization, ctx.interference_skill, ctx.cunning)
             for ctx in contexts

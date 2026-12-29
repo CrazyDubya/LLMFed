@@ -25,7 +25,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import intent_service, manager_service, notification_service, promo_judge, rng
+from game_service import intent_service, lookups, manager_service, notification_service, promo_judge, rng
 from game_service.lifecycle_constants import INTENT_GRANT_THRESHOLD
 from models.core_models import PlayerDB
 from models.game_models import (
@@ -185,7 +185,7 @@ def approach(db: Session, world: WorldDB, manager: ManagerDB, wrestler_id: str, 
             wrestler_ids=[w.id], link="/wrestler")
         signed = None
     else:
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
         chance = interest(manager, c, w, stats.mic_skill if stats and stats.mic_skill is not None else 50, cut)
         signed = _roll(world, "manager-ask", manager, w) <= chance
         if signed:

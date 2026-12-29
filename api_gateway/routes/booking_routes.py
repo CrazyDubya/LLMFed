@@ -7,17 +7,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import can_read_world, require_host_if_shared, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
-    MatchResultResponse, PromoWrestlerSummary, AngleBookingRequest,
+    MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest,
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, UserDB, WorldDB,
 )
-from game_service import guest_call_service, llm_policy, referee_service, revoice_service
+from game_service import guest_call_service, llm_policy, lookups, referee_service, revoice_service, star_rating_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
 from game_service import cinematic_service, feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
@@ -38,7 +38,7 @@ def _handle_value_error(e: ValueError):
 
 def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
     """Fetch a show by ID or raise a 404."""
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+    show = lookups.by_id(db, ShowDB, show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
     return show
@@ -46,7 +46,7 @@ def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
 
 def _get_match_or_404(db: Session, match_id: str) -> MatchDB:
     """Fetch a match by ID or raise a 404."""
-    match = db.query(MatchDB).filter(MatchDB.id == match_id).first()
+    match = lookups.by_id(db, MatchDB, match_id)
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
     return match
@@ -523,8 +523,33 @@ def api_get_match(
         show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
             ShowSegmentDB.match_id == match.id).first()
         if show is None or not _can_book(db, current_user.user_id, show):
-            result.winner_id = result.finish_type = result.finish_description = None
+            _hide_finish(result)
     return result
+
+
+def _hide_finish(result: MatchResultResponse) -> None:
+    result.winner_id = result.finish_type = result.finish_description = None
+
+
+@router.get("/shows/{show_id}/results", response_model=List[ShowMatchResult])
+def api_get_show_results(
+    show_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Every match on a show at once, as ``GET /matches/{match_id}`` gives them, each with your own stars."""
+    show = _get_show_or_404(db, show_id)
+    matches = list({s.match.id: s.match for s in get_show_card(db, show_id) if s.match is not None}.values())
+    results = [ShowMatchResult.model_validate(match) for match in matches]
+    if can_read_world(db, current_user, show.world_id):
+        stars = star_rating_service.of_many(db, show.world_id, matches, current_user.user_id)
+        for result in results:
+            result.my_stars = stars[result.id]
+    if any(not result.is_completed for result in results) and not _can_book(db, current_user.user_id, show):
+        for result in results:
+            if not result.is_completed:
+                _hide_finish(result)
+    return results
 
 
 # ---------------------------------------------------------------------------

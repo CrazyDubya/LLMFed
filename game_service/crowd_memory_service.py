@@ -11,7 +11,7 @@ the promotion's finished shows, so it is the same every time it is asked.
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ DECAY_DAYS = 90
 LOOKBACK_SHOWS = 60
 
 
-def market_of(show: ShowDB, fed: Optional[GameFederationDB]) -> Optional[str]:
+def market_of(show: Any, fed: Optional[GameFederationDB]) -> Optional[str]:
     """The market a show plays to, as attendance reads it."""
     if getattr(show, "show_type", None) != "ppv" and getattr(show, "region", None):
         return show.region
@@ -42,7 +42,7 @@ def memory(db: Session, fed: Optional[GameFederationDB], region: Optional[str], 
     """What this market remembers of the promotion's last show there, or None."""
     if fed is None or not region or not on_date:
         return None
-    shows = (db.query(ShowDB)
+    shows = (db.query(ShowDB.name, ShowDB.overall_rating, ShowDB.game_date, ShowDB.show_type, ShowDB.region)
              .filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True),
                      ShowDB.is_canceled.is_(False), ShowDB.overall_rating.isnot(None),
                      ShowDB.game_date < on_date)
