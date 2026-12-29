@@ -112,11 +112,19 @@ it('explains missing legacy audience data without displaying zero fans or sales'
   expect(panel.queryByText('Lifetime merch sales')).toBeNull();
 });
 
+async function waitForAudienceDashboardReady(fetchMock: ReturnType<typeof renderAudience>) {
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith('/game/worlds/audience-world/booker', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/game/federations/audience-fed/intents', expect.any(Object));
+  });
+}
+
 it('keeps the dashboard usable when the audience request fails and retries only that request', async () => {
   const load = vi.fn(() => Response.json(audiencePayload))
     .mockImplementationOnce(() => Response.json({ message: 'Unavailable' }, { status: 503 }));
   const fetchMock = renderAudience(load);
-  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  await waitForAudienceDashboardReady(fetchMock);
   const panel = within(screen.getByRole('region', { name: 'Audience' }));
   const error = within(await panel.findByRole('alert'));
   fetchMock.mockClear();
@@ -137,6 +145,7 @@ it('loads older audience shows on demand and retries a failed page without repla
   const fetchMock = renderAudience(value => value === cursor
     ? older()
     : Response.json({ ...audiencePayload, next_cursor: cursor }));
+  await waitForAudienceDashboardReady(fetchMock);
   const panel = within(await screen.findByRole('region', { name: 'Audience' }));
   const more = await panel.findByRole('button', { name: 'Load older shows' }) as HTMLButtonElement;
   expect(older).not.toHaveBeenCalled();
