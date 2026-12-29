@@ -18,6 +18,8 @@ from typing import List, Optional, Dict
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     BookingVisionDB, WrestlerPushDB, GameFederationDB,
     GameWrestlerDB, WrestlerStatsDB, ChampionshipDB,
@@ -138,9 +140,7 @@ def _score_roster_for_tiers(
     """Score each wrestler for tier placement based on booking style."""
     scored = []
     for w in roster:
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
 
         if not stats:
             scored.append({"wrestler": w, "score": w.popularity})
@@ -160,7 +160,7 @@ def _score_roster_for_tiers(
             score = psych_score * 0.5 + w.popularity * 0.5
 
         # Group 3: Backstage politics modifier
-        politics_bonus = (stats.backstage_politics or 50) / 200  # 0 to 0.5
+        politics_bonus = unless_none(stats.backstage_politics, 50) / 200  # 0 to 0.5
         score *= (1.0 + politics_bonus)
 
         scored.append({"wrestler": w, "score": score, "stats": stats})
@@ -382,9 +382,7 @@ def adapt_vision_for_injury(
 ):
     """Adapt booking plans when a wrestler gets injured."""
     risk_tolerance = (
-        db.query(GameFederationDB)
-        .filter(GameFederationDB.id == vision.federation_id)
-        .first()
+        lookups.by_id(db, GameFederationDB, vision.federation_id)
     )
     risk = (risk_tolerance.ai_personality or {}).get("risk_tolerance", 50) if risk_tolerance else 50
 
@@ -512,9 +510,7 @@ def adapt_vision_for_hot_act(
     game_date: str,
 ):
     """Promote a wrestler who's getting unexpectedly over with the crowd."""
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == vision.federation_id
-    ).first()
+    fed = lookups.by_id(db, GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # High-risk promoters push hot acts faster
@@ -557,10 +553,7 @@ def adapt_vision_for_hot_act(
     flag_modified(vision, "trajectories")
 
     # Update WrestlerPushDB
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == vision.federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=vision.federation_id, wrestler_id=wrestler_id)
     if push:
         push.push_tier = new_tier
         push.direction = "rising"
@@ -588,9 +581,7 @@ def adapt_vision_for_cold_act(
     game_date: str,
 ):
     """Demote a wrestler whose push isn't connecting with the audience."""
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == vision.federation_id
-    ).first()
+    fed = lookups.by_id(db, GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # Conservative bookers stick with their guy longer
@@ -626,10 +617,7 @@ def adapt_vision_for_cold_act(
     vision.trajectories = trajs
     flag_modified(vision, "trajectories")
 
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == vision.federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=vision.federation_id, wrestler_id=wrestler_id)
     if push:
         push.push_tier = new_tier
         push.direction = "cooling_off"
@@ -654,10 +642,7 @@ def adapt_vision_for_cold_act(
 
 def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
     """Get a wrestler's current push tier in a federation."""
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=federation_id, wrestler_id=wrestler_id)
     return push.push_tier if push else "midcard"
 
 
@@ -672,8 +657,5 @@ def get_tier_roster(db: Session, federation_id: str, tier: str) -> List[str]:
 
 def is_protected(db: Session, federation_id: str, wrestler_id: str) -> bool:
     """Check if a wrestler is 'protected' (shouldn't lose clean)."""
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=federation_id, wrestler_id=wrestler_id)
     return push.protected if push else False
