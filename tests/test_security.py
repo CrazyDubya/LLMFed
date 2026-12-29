@@ -273,5 +273,63 @@ def test_token_response_model():
     assert token.token_type == "bearer"
 
 
+def test_global_llm_usage_requires_admin(tmp_path, monkeypatch):
+    """GET /game/analytics/llm-usage must return 401 unauthenticated, 403 for non-admin roles, and 200 for admin."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+    from agent_service.database import get_db
+    from api_gateway.main import app
+    from models.core_models import UserDB
+    from models.db_models import Base
+
+    db_path = tmp_path / "llm_usage_auth.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine)
+    Base.metadata.create_all(engine)
+
+    with sessions.begin() as db:
+        for role in ("player", "viewer", "owner", "admin"):
+            db.add(UserDB(
+                id=f"user-{role}",
+                username=f"u_{role}",
+                email=f"{role}@example.test",
+                password_hash="unused",
+                role=role,
+            ))
+
+    async def override_db():
+        async with auth_sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+
+    try:
+        with TestClient(app, base_url="http://localhost") as client:
+            # Unauthenticated request -> 401
+            assert client.get("/game/analytics/llm-usage").status_code == 401
+
+            # Non-admin roles -> 403
+            for role in ("player", "viewer", "owner"):
+                token = create_access_token({"sub": f"user-{role}", "username": f"u_{role}", "role": role})
+                resp = client.get("/game/analytics/llm-usage", headers={"Authorization": f"Bearer {token}"})
+                assert resp.status_code == 403, f"Expected 403 for role={role}, got {resp.status_code}: {resp.text}"
+
+            # Admin role -> 200 with budget summary fields
+            admin_token = create_access_token({"sub": "user-admin", "username": "u_admin", "role": "admin"})
+            admin_resp = client.get("/game/analytics/llm-usage", headers={"Authorization": f"Bearer {admin_token}"})
+            assert admin_resp.status_code == 200, admin_resp.text
+            data = admin_resp.json()
+            assert "total_cost_usd" in data
+            assert "hard_limit_usd" in data
+            assert "soft_limit_usd" in data
+    finally:
+        import asyncio
+        asyncio.run(auth_engine.dispose())
+        engine.dispose()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
