@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import date, timedelta
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
@@ -32,7 +32,7 @@ OTHER = "other_show_money"
 LABELS = {
     "tv": "TV money", "gates": "Ticket gates", "ppv": "PPV buys", "merch": "Merchandise", "sponsors": "Sponsors",
     "salaries": "Salaries", "merch_to_talent": "Wrestlers' merchandise cut", "venue": "Venue hire",
-    "operations": "Operations", "production": "Production", "medical": "Medical staff",
+    "operations": "Office, crew and buildings", "production": "Production", "medical": "Medical staff",
     OTHER: "Other show money",
 }
 
@@ -42,8 +42,20 @@ def quarter_of(day: str) -> str:
     return f"{d.year} Q{(d.month - 1) // 3 + 1}"
 
 
+def _week_start(week_ending: str) -> str:
+    return (date.fromisoformat(week_ending[:10]) - timedelta(days=7)).isoformat()
+
+
+def week_gates(db: Session, fed_id: str, week_ending: str) -> float:
+    """What the week's shows took at the door."""
+    db.flush()
+    rows = db.query(ShowDB.gate_revenue).filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True),
+                                                ShowDB.game_date > _week_start(week_ending), ShowDB.game_date <= week_ending)
+    return float(sum(gate or 0 for (gate,) in rows))
+
+
 def _show_lines(db: Session, fed_id: str, week_ending: str) -> Dict[str, float]:
-    start = (date.fromisoformat(week_ending[:10]) - timedelta(days=7)).isoformat()
+    start = _week_start(week_ending)
     shows = db.query(ShowDB).filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True),
                                     ShowDB.game_date > start, ShowDB.game_date <= week_ending).all()
     lines = {"gates": 0.0, "ppv": 0.0, "merch": 0.0, "merch_to_talent": 0.0, "venue": 0.0}
@@ -87,8 +99,8 @@ def statements(db: Session, fed: GameFederationDB, quarters: int = 4) -> Dict:
         for w in rows:
             for k, v in (w.lines or {}).items():
                 totals[k] = totals.get(k, 0.0) + float(v)
-        income = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in INCOME]
-        costs = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in COSTS]
+        income: List[Dict[str, Any]] = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in INCOME]
+        costs: List[Dict[str, Any]] = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in COSTS]
         other = round(totals.get(OTHER, 0.0), 2)
         out.append({
             "quarter": label, "weeks": len(rows), "from": rows[0].week_ending, "to": rows[-1].week_ending,

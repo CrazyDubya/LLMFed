@@ -33,6 +33,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy.orm import aliased
+
 from game_service import divisions
 from models.ids import stable_key
 from models.game_models import (
@@ -52,6 +54,7 @@ logger = logging.getLogger(__name__)
 MAX_SPOTS = 12
 MAX_LINES_PER_SPOT = 2
 MAX_LINE_CHARS = 240
+MIN_REPORT_CHARS, MAX_REPORT_CHARS = 20, 700
 LIVE_STORYLINE_STATUSES = ("brewing", "active", "climax")
 
 # Fictional announcers only: no real broadcaster's name belongs here.
@@ -165,11 +168,12 @@ def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
 
 
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
-    a_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == a)}
-    b_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == b)}
-    shared = a_ids & b_ids
+    involved: Dict[str, set] = {a: set(), b: set()}
+    for storyline_id, wrestler_id in db.query(
+        StorylineParticipantDB.storyline_id, StorylineParticipantDB.wrestler_id,
+    ).filter(StorylineParticipantDB.wrestler_id.in_(involved)):
+        involved[wrestler_id].add(storyline_id)
+    shared = involved[a] & involved[b]
     if not shared:
         return None
     return db.query(StorylineDB).filter(
@@ -180,13 +184,10 @@ def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineD
 
 
 def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
-    a_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == a, MatchParticipantDB.role == "competitor")
-    b_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == b, MatchParticipantDB.role == "competitor")
-    query = db.query(MatchDB).filter(
-        MatchDB.id.in_(a_matches.scalar_subquery()),
-        MatchDB.id.in_(b_matches.scalar_subquery()),
+    one, two = aliased(MatchParticipantDB), aliased(MatchParticipantDB)
+    query = db.query(MatchDB).join(one, one.match_id == MatchDB.id).join(two, two.match_id == MatchDB.id).filter(
+        one.wrestler_id == a, one.role == "competitor",
+        two.wrestler_id == b, two.role == "competitor",
         MatchDB.id != match.id,
         MatchDB.world_id == match.world_id,
         MatchDB.is_completed.is_(True),
@@ -475,9 +476,20 @@ def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
         lines.append(f"{i}: {desc} [{spot.get('move_type', '')}{', ' + ', '.join(flags) if flags else ''}]")
     lines.append(
         "Write one or two lines per spot, each as 'index | PBP | text' or 'index | COLOR | text', "
-        "then one final line 'RECAP: text' summing up the match in one sentence."
+        "then a line 'RECAP: text' summing up the match in one sentence, and a final line "
+        "'REPORT: text' with a wrestling journalist's two or three sentences on the match."
     )
     return "\n".join(lines)
+
+
+def parse_report(text: str) -> Optional[str]:
+    """The match report from the end of the booth's reply, or None."""
+    for raw in reversed((text or "").splitlines()):
+        head, _, body = raw.strip().partition(":")
+        body = body.strip().strip('"')
+        if head.upper() == "REPORT" and MIN_REPORT_CHARS <= len(body) <= MAX_REPORT_CHARS:
+            return body
+    return None
 
 
 def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -539,12 +551,13 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     }
     source = "template"
     recap = _recap(ctx)
+    report: Optional[str] = None
     by_spot = template
 
     if allow_llm and indices and llm_policy.allowed("commentary"):
         reply = character_agent._llm_call(
             SYSTEM_PROMPT, _llm_prompt(log, indices, ctx, team), fallback="",
-            temperature=0.9, max_tokens=900, feature="commentary",
+            temperature=0.9, max_tokens=1000, feature="commentary",
         )
         llm_lines, llm_recap = parse_llm_lines(reply, indices, team)
         if llm_lines:
@@ -557,6 +570,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                     by_spot[i] = template[i]
             if llm_recap:
                 recap = llm_recap
+            report = parse_report(reply)
 
     return {
         "source": source,
@@ -564,6 +578,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
         "intro": _intro(ctx, team),
         "lines": [entry for i in indices for entry in by_spot[i]],
         "recap": recap,
+        "report": report,
         "generated_date": show.game_date if show else None,
     }
 

@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { api, type CardDraft, type CardDraftBooking, type CardDraftSegment } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import DraftOrdersForm, { toDraftOrders, type DraftOrder } from './DraftOrdersForm';
 import { matchFormatLabel } from '../utils/showSlots';
 
 interface DraftCardPanelProps {
   showId: string;
+  /** Who the promoter can give orders about. */
+  roster?: { id: string; name: string }[];
   // Called with the booked card (the same shape as GET /shows/{id}/card).
   onBooked: (card: any) => void;
 }
@@ -46,9 +49,11 @@ function toBooking(segment: CardDraftSegment): CardDraftBooking {
   };
 }
 
-export default function DraftCardPanel({ showId, onBooked }: DraftCardPanelProps) {
+export default function DraftCardPanel({ showId, roster = [], onBooked }: DraftCardPanelProps) {
   const [draft, setDraft] = useState<CardDraft | null>(null);
   const [rows, setRows] = useState<CardDraftSegment[]>([]);
+  const [orders, setOrders] = useState<DraftOrder[]>([]);
+  const [matches, setMatches] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -57,7 +62,7 @@ export default function DraftCardPanel({ showId, onBooked }: DraftCardPanelProps
     setBusy(true);
     setError('');
     try {
-      const result = await api.draftCard(showId);
+      const result = await api.draftCard(showId, toDraftOrders(orders, matches));
       setDraft(result);
       setRows(result.segments ?? []);
     } catch (err) {
@@ -96,6 +101,12 @@ export default function DraftCardPanel({ showId, onBooked }: DraftCardPanelProps
           >
             {busy ? 'Drafting…' : 'Draft my card'}
           </button>
+          {roster.length > 1 && (
+            <div className="w-full">
+              <DraftOrdersForm roster={roster} orders={orders} matches={matches}
+                onOrders={setOrders} onMatches={setMatches} />
+            </div>
+          )}
         </div>
       ) : (
         <div>
@@ -130,6 +141,12 @@ export default function DraftCardPanel({ showId, onBooked }: DraftCardPanelProps
               })}
             </ol>
           )}
+          {(draft.missed_orders ?? []).map(line => (
+            <p key={line} className="mt-2 text-sm text-amber-300">{line}</p>
+          ))}
+          {(draft.notes ?? []).map(line => (
+            <p key={line} className="mt-2 text-sm text-gray-300">{line}</p>
+          ))}
           {draft.left_out.length > 0 && (
             <p className="mt-2 text-sm text-gray-400">
               Left off: {draft.left_out.map(w => `${w.name} (${w.why.toLowerCase()})`).join(', ')}

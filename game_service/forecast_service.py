@@ -30,6 +30,7 @@ from game_service import business_office, card_balance_service, culture_service,
 from game_service import viewership_service as vs
 from game_service.divisions import PRONOUNS
 from game_service.show_simulation_service import _calculate_card_psychology_bonus
+from models.defaults import unless_none
 from models.game_models import (
     ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
     WrestlerRelationshipDB, WrestlerStatsDB,
@@ -73,10 +74,11 @@ def _states(wrestlers: List[GameWrestlerDB], stats: Dict[str, WrestlerStatsDB],
         out.append(MatchParticipantState(
             wrestler_id=w.id, name=w.name,
             health=w.condition if w.condition is not None else 100,
-            stats={k: int((getattr(st, k, None) or 50) * mod) for k in STATS},
+            stats={k: int(unless_none(getattr(st, k, None), 50) * mod) for k in STATS},
             finisher_name=w.finisher_name or "Finisher", alignment=w.alignment or "face", team=p.team,
             signature_moves=sigs, charisma_style=personality.get("charisma_style", "humble"),
             pronouns=PRONOUNS.get(w.gender or "male", "he/him"),
+            weight_kg=w.weight_kg or 100, height_cm=w.height_cm or 185,
         ))
     return out
 
@@ -183,9 +185,13 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
         ppv = None
         if show.show_type == "ppv":
             base = vs.ppv_buys_before_noise(db, show, fed, card_draw)
-            ppv = {"low": max(1000, base - vs.PPV_BUYS_NOISE), "mid": max(1000, base),
-                   "high": max(1000, base + vs.PPV_BUYS_NOISE)}
+            ppv = {k: max(vs.PPV_FEWEST, round(base * (1 + n)))
+                   for k, n in (("low", -vs.PPV_BUYS_NOISE), ("mid", 0.0), ("high", vs.PPV_BUYS_NOISE))}
             money["ppv_buys"] = ppv
+            from game_service import event_prestige_service
+            legacy = event_prestige_service.prestige(db, show)
+            if legacy["editions"]:
+                money["event_prestige"] = legacy
         money["revenue"] = {k: round(money["gate"][k] + (ppv[k] * PPV_PRICE if ppv else 0.0) - cost, 2)
                             for k in ("low", "mid", "high")}
         if show.show_type == "weekly":

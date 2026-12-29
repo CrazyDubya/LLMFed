@@ -5,6 +5,8 @@ Provides JWT token generation/validation, API key authentication,
 role-based access control (RBAC), and production safety checks.
 """
 
+import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -35,6 +37,8 @@ REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 ROLE_HIERARCHY = {"admin": 4, "owner": 3, "player": 2, "viewer": 1}
 
 # Production safety
+# Values that ship with the code, so they sign nothing safely.
+_EXAMPLE_SECRETS = {"", "dev-secret-key-change-in-production", "change-this-to-a-random-secret-key-in-production"}
 _IS_PRODUCTION = os.getenv("ENV", "").lower() in ("production", "prod")
 
 # Password hashing: bcrypt directly (cost factor 12, the same default passlib used).
@@ -57,6 +61,8 @@ class TokenData(BaseModel):
     role: str = "player"
     # Set when the caller is a bot seat (an outside AI promoter) in this world.
     bot_world_id: Optional[str] = None
+    # Which password a token was made under (see password_mark).
+    password_mark: Optional[str] = None
 
 
 class Token(BaseModel):
@@ -77,13 +83,13 @@ class TokenPair(BaseModel):
 # ---------------------------------------------------------------------------
 
 def validate_production_config() -> None:
-    """Reject the default JWT secret in production.
+    """Reject an empty JWT secret, or one that came with the code, in production.
 
     Should be called at application startup.
     """
-    if _IS_PRODUCTION and SECRET_KEY == "dev-secret-key-change-in-production":
+    if _IS_PRODUCTION and SECRET_KEY.strip() in _EXAMPLE_SECRETS:
         raise RuntimeError(
-            "FATAL: JWT_SECRET_KEY is set to the default dev value in production. "
+            "FATAL: JWT_SECRET_KEY is empty or an example value in production. "
             "Set a strong secret via the JWT_SECRET_KEY environment variable."
         )
     if _IS_PRODUCTION:
@@ -143,13 +149,31 @@ def create_refresh_token(data: dict) -> str:
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def create_token_pair(user_id: str, username: str, role: str = "player") -> TokenPair:
+def password_mark(password_hash: str) -> str:
+    """A short mark of the password a token was made under. A new password gives a new mark.
+
+    Tokens carry it, so a new password signs out everywhere else, and a reset code works once.
+    """
+    return hmac.new(SECRET_KEY.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def create_token_pair(user_id: str, username: str, role: str = "player", *, password_hash: str) -> TokenPair:
     """Create both access and refresh tokens for a user."""
-    payload = {"sub": user_id, "username": username, "role": role}
+    payload = {"sub": user_id, "username": username, "role": role, "pwm": password_mark(password_hash)}
     return TokenPair(
         access_token=create_access_token(payload),
         refresh_token=create_refresh_token(payload),
     )
+
+
+RESET_CODE_HOURS = 24
+
+
+def create_reset_code(user_id: str, password_hash: str) -> str:
+    """A code that lets this user pick a new password: once, within a day."""
+    expire = datetime.now(timezone.utc) + timedelta(hours=RESET_CODE_HOURS)
+    return jwt.encode({"sub": user_id, "pwm": password_mark(password_hash), "exp": expire, "type": "reset"},
+                      SECRET_KEY, algorithm=ALGORITHM)
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +206,7 @@ def decode_token(token: str, expected_type: str = "access") -> TokenData:
             user_id=user_id,
             username=payload.get("username"),
             role=payload.get("role", "player"),
+            password_mark=payload.get("pwm"),
         )
     except jwt.InvalidTokenError:
         raise credentials_exception
@@ -394,6 +419,12 @@ async def _authenticate_token_user(token_data: TokenData, db: AsyncSession) -> T
             detail="User account is inactive or no longer exists",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if token_data.password_mark is not None and token_data.password_mark != password_mark(user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="The password has changed. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return TokenData(user_id=user.id, username=user.username, role=getattr(user, "role", "player"))
 
 
@@ -419,11 +450,14 @@ async def _authenticate_bot_token(token: str, request: Request, db: AsyncSession
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="A bot seat can't do that; it may read its world and run its own promotion")
     identity = TokenData(user_id=user.id, username=user.username, role="player", bot_world_id=seat.world_id)
-    seat.last_used_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    try:
-        await db.commit()
-    except Exception:  # noqa: BLE001 - a missed timestamp must never refuse the request
-        await db.rollback()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Once a minute is plenty, and it spares every read from waiting behind a day being played.
+    if seat.last_used_at is None or now - seat.last_used_at >= timedelta(minutes=1):
+        seat.last_used_at = now
+        try:
+            await db.commit()
+        except Exception:  # noqa: BLE001 - a missed timestamp must never refuse the request
+            await db.rollback()
     llm_policy.mark_bot_request()
     return identity
 

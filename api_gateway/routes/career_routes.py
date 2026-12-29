@@ -8,11 +8,13 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
+from api_gateway.routes._common import rollback_value_error
 from api_gateway.security import TokenData, get_current_user
 from game_service import booker_talk_service as booker_talks
 from game_service import career_service as career
 from game_service import llm_policy
 from game_service import play_match_service as play_match
+from game_service import player_team_service as player_teams
 from game_service import season_service
 from game_service.live_show_service import narrative_logger
 from models.game_models import GameWrestlerDB, WorldDB
@@ -62,6 +64,14 @@ class MatchCallRequest(BaseModel):
     call: str = Field(min_length=1, max_length=30)
 
 
+class TeamAsk(BaseModel):
+    partner_id: str = Field(min_length=1, max_length=64)
+
+
+class TeamAnswer(BaseModel):
+    yes: bool
+
+
 def _own(db: Session, user: TokenData, world_id: str, wrestler_id: str) -> WorldDB:
     """Only the player who is this wrestler. Anyone else gets 404."""
     world = db.get(WorldDB, world_id)
@@ -69,12 +79,6 @@ def _own(db: Session, user: TokenData, world_id: str, wrestler_id: str) -> World
         raise HTTPException(status_code=404, detail="Career not found")
     require_world_write_access(db, user, world_id)
     return world
-
-
-def _fail(db: Session, e: ValueError) -> HTTPException:
-    db.rollback()
-    text = str(e)
-    return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
 
 
 def _done(db: Session, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
@@ -113,7 +117,7 @@ def api_decide_pitch(
     try:
         career.decide_pitch(db, world, fed, move_id, body.approve, body.note, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return {"pitches": career.promoter_pitches(db, world_id, fed)}
 
@@ -129,7 +133,7 @@ def api_career(
     try:
         result = career.view(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.rollback()
     return result
 
@@ -144,7 +148,7 @@ def api_pitch(
         career.pitch(db, world, wrestler_id, body.gimmick_name, body.archetype, body.alignment, body.pitch,
                      narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -157,7 +161,7 @@ def api_agent(
     try:
         career.set_agent(db, world, wrestler_id, body.agent)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -170,7 +174,7 @@ def api_work_hurt(
     try:
         career.work_hurt(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -183,7 +187,7 @@ def api_sit_out(
     try:
         career.sit_out(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -196,7 +200,7 @@ def api_gig(
     try:
         career.side_gig(db, world, wrestler_id, body.gig)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -209,7 +213,7 @@ def api_post(
     try:
         career.post(db, world, wrestler_id, body.text, body.tone, body.target_wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -222,7 +226,7 @@ def api_farewell(
     try:
         career.farewell(db, world, wrestler_id, body.shows, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -250,7 +254,7 @@ def api_talk_to_booker(
                                     target_wrestler_id=body.target_wrestler_id,
                                     championship_id=body.championship_id, log_event=narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return {"talk": booker_talks.serialize(db, row), **booker_talks.view(db, world, wrestler)}
 
@@ -275,6 +279,67 @@ def api_play_match_call(
     try:
         play_match.call(db, world, wrestler_id, body.match_id, body.call)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return play_match.view(db, world, wrestler_id)
+
+
+def _team_done(db: Session, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
+    db.commit()
+    return player_teams.view(db, world, wrestler_id)
+
+
+@router.get("/worlds/{world_id}/career/{wrestler_id}/team")
+def api_player_team(world_id: str, wrestler_id: str, current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Your tag team, offers waiting for an answer and the players you could ask."""
+    return player_teams.view(db, _own(db, current_user, world_id, wrestler_id), wrestler_id)
+
+
+@router.post("/worlds/{world_id}/career/{wrestler_id}/team")
+def api_ask_partner(world_id: str, wrestler_id: str, body: TeamAsk, current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Ask another player to team up with you."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    try:
+        player_teams.ask(db, world, wrestler_id, body.partner_id)
+    except ValueError as e:
+        raise rollback_value_error(db, e)
+    return _team_done(db, world, wrestler_id)
+
+
+@router.put("/worlds/{world_id}/career/{wrestler_id}/team/offers/{team_offer_id}")
+def api_answer_partner(world_id: str, wrestler_id: str, team_offer_id: str, body: TeamAnswer,
+                       current_user: TokenData = Depends(get_current_user),
+                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Answer an offer to team up, or take your own back."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    try:
+        player_teams.answer(db, world, wrestler_id, team_offer_id, body.yes, narrative_logger(db, world))
+    except ValueError as e:
+        raise rollback_value_error(db, e)
+    return _team_done(db, world, wrestler_id)
+
+
+@router.post("/worlds/{world_id}/career/{wrestler_id}/team/train")
+def api_train_team(world_id: str, wrestler_id: str, current_user: TokenData = Depends(get_current_user),
+                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """A training session with your partner. Once a week for each of you."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    try:
+        player_teams.train(db, world, wrestler_id)
+    except ValueError as e:
+        raise rollback_value_error(db, e)
+    return _team_done(db, world, wrestler_id)
+
+
+@router.delete("/worlds/{world_id}/career/{wrestler_id}/team")
+def api_leave_team(world_id: str, wrestler_id: str, current_user: TokenData = Depends(get_current_user),
+                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Walk away from your team."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    try:
+        player_teams.leave(db, world, wrestler_id, narrative_logger(db, world))
+    except ValueError as e:
+        raise rollback_value_error(db, e)
+    return _team_done(db, world, wrestler_id)

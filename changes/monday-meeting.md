@@ -1,0 +1,1 @@
+- **Monday meeting:** one guided page a week. It takes you through the decisions waiting on you, the week's cards, the roster, loose ends and the money, in that order, then plays the week. An empty card can be drafted right there.

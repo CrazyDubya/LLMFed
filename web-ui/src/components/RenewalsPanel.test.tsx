@@ -100,3 +100,15 @@ it('sends the clauses ticked with the offer', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Offer a year' }));
   await waitFor(() => expect(offer).toHaveBeenCalledWith('r1', 2400, undefined, ['no_trade', 'creative_control']));
 });
+
+it('says what drives them and what each clause is worth', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
+    federation_id: 'f', open_count: 1, renewals: [{
+      ...talk, drive: { label: 'Legacy', reads: 'A promised title match is worth twice the usual to them.',
+        clauses: { creative_control: 8, title_guarantee: 16, no_trade: 8 } },
+    }],
+  });
+  render(<RenewalsPanel federationId="f" />);
+  expect((await screen.findByTestId('renewal-drive')).textContent).toMatch(/Driven by: Legacy/);
+  expect(screen.getByLabelText('Title match within 90 days (−16%)')).toBeDefined();
+});
