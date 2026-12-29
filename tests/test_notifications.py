@@ -1,6 +1,7 @@
 """Alerts: the bell inbox, alert settings, the game events that write alerts, and browser push."""
 
 from datetime import datetime, timedelta, timezone
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -230,12 +231,36 @@ class Sent:
             raise self.fail
 
 
+def _fake_addrinfo(*ips):
+    """Build socket.getaddrinfo-compatible tuples for the given IP strings."""
+    results = []
+    for ip in ips:
+        family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        sockaddr = (ip, 443, 0, 0) if family == socket.AF_INET6 else (ip, 443)
+        results.append((family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr))
+    return results
+
+
+def _mock_dns(monkeypatch, mapping):
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in mapping:
+            target = mapping[host]
+            if isinstance(target, Exception):
+                raise target
+            return _fake_addrinfo(*target)
+        raise socket.gaierror(f"unmocked host: {host}")
+
+    monkeypatch.setattr(notification_service.socket, "getaddrinfo", fake_getaddrinfo)
+
+
 @pytest.fixture
 def push(monkeypatch):
     monkeypatch.setenv("LLMFED_VAPID_PUBLIC_KEY", "pub")
     monkeypatch.setenv("LLMFED_VAPID_PRIVATE_KEY", "priv")
+    monkeypatch.delenv("LLMFED_PUSH_ALLOWED_HOST_SUFFIXES", raising=False)
     sender = Sent()
     monkeypatch.setattr(notification_service, "_sender", lambda: sender)
+    _mock_dns(monkeypatch, {"push.example": ["93.184.216.34"]})
     return sender
 
 
@@ -270,6 +295,94 @@ def test_without_keys_push_is_off_and_alerts_stay_in_the_inbox(db, monkeypatch):
 def test_subscriptions_must_be_https(db, push):
     with pytest.raises(ValueError):
         notification_service.subscribe(db, "u-home", "http://push.example/1", "key", "auth")
+
+
+@pytest.mark.parametrize("endpoint", [
+    "https://127.0.0.1/internal",
+    "https://127.0.0.1:8443/internal-ssrf-canary",
+    "https://[::1]/internal",
+    "https://localhost/internal",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://[fe80::1]/internal",
+    "https://10.0.0.1/internal",
+    "https://172.16.0.1/internal",
+    "https://192.168.1.1/internal",
+    "https://[fc00::1]/internal",
+    "https://[::ffff:127.0.0.1]/internal",
+    "https://0.0.0.0/internal",
+    "https://224.0.0.1/internal",
+    "https://push.example:8443/1",
+    "https://push.example:80/1",
+    "https://push.example:99999/1",
+    "https://user:pass@push.example/1",
+    "https://user@push.example/1",
+    "https://@push.example/1",
+    "https:///no-host",
+    "ftp://push.example/1",
+    "https://unresolvable.invalid/1",
+    "https://mixed.example/1",
+])
+def test_subscribe_rejects_unsafe_push_endpoints(db, push, monkeypatch, endpoint):
+    _mock_dns(monkeypatch, {
+        "push.example": ["93.184.216.34"],
+        "localhost": ["127.0.0.1", "::1"],
+        "unresolvable.invalid": socket.gaierror("Name or service not known"),
+        "mixed.example": ["93.184.216.34", "10.0.0.5"],
+    })
+    with pytest.raises(ValueError):
+        notification_service.subscribe(db, "u-home", endpoint, "key", "auth")
+    assert db.query(PushSubscriptionDB).count() == 0
+
+
+def test_subscribe_allows_explicit_port_443(db, push):
+    row = notification_service.subscribe(db, "u-home", "https://push.example:443/1", "key", "auth")
+    assert row.endpoint == "https://push.example:443/1"
+
+
+def test_deliver_pending_blocks_stored_unsafe_and_rebound_endpoints(db, push, monkeypatch):
+    # Pre-existing unsafe subscription stored directly in the DB
+    db.add(PushSubscriptionDB(
+        user_id="u-home",
+        endpoint="https://127.0.0.1:8443/internal-ssrf-canary",
+        p256dh="dummy-p256dh-key",
+        auth="dummy-auth-key",
+    ))
+    db.flush()
+    notification_service.notify(db, "u-home", "deal", "Unsafe stored endpoint")
+    counts = notification_service.deliver_pending(db)
+    assert counts["failed"] == 1 and counts["sent"] == 0
+    assert push.calls == []
+
+    # DNS rebinding: resolves to public IP at subscribe time, private IP at delivery time
+    notification_service.subscribe(db, "u-away", "https://push.example/rebind", "key", "auth")
+    _mock_dns(monkeypatch, {"push.example": ["127.0.0.1"]})
+    notification_service.notify(db, "u-away", "deal", "Rebound endpoint")
+    counts = notification_service.deliver_pending(db)
+    assert counts["failed"] == 1 and counts["sent"] == 0
+    assert push.calls == []
+
+    # DNS failure at delivery time also fails cleanly without calling send
+    _mock_dns(monkeypatch, {"push.example": socket.gaierror("temporary failure")})
+    notification_service.notify(db, "u-away", "offer", "DNS failure")
+    counts = notification_service.deliver_pending(db)
+    assert counts["failed"] == 1 and counts["sent"] == 0
+    assert push.calls == []
+
+
+def test_optional_push_host_suffix_allowlist(db, push, monkeypatch):
+    _mock_dns(monkeypatch, {
+        "fcm.googleapis.com": ["142.250.190.74"],
+        "updates.push.services.mozilla.com": ["34.117.65.55"],
+        "evilfcm.googleapis.com": ["93.184.216.34"],
+        "push.example": ["93.184.216.34"],
+    })
+    monkeypatch.setenv("LLMFED_PUSH_ALLOWED_HOST_SUFFIXES", "default")
+    notification_service.subscribe(db, "u-home", "https://fcm.googleapis.com/fcm/send/abc", "key", "auth")
+    notification_service.subscribe(db, "u-home", "https://updates.push.services.mozilla.com/wpush/v2/abc", "key", "auth")
+    with pytest.raises(ValueError):
+        notification_service.subscribe(db, "u-home", "https://push.example/1", "key", "auth")
+    with pytest.raises(ValueError):
+        notification_service.subscribe(db, "u-home", "https://evilfcm.googleapis.com/1", "key", "auth")
 
 
 # ---------------------------------------------------------------------------
@@ -338,12 +451,33 @@ def test_push_routes(api, monkeypatch):
 
     monkeypatch.setenv("LLMFED_VAPID_PUBLIC_KEY", "pub")
     monkeypatch.setenv("LLMFED_VAPID_PRIVATE_KEY", "priv")
-    monkeypatch.setattr(notification_service, "_sender", lambda: Sent())
+    monkeypatch.delenv("LLMFED_PUSH_ALLOWED_HOST_SUFFIXES", raising=False)
+    sender = Sent()
+    monkeypatch.setattr(notification_service, "_sender", lambda: sender)
+    _mock_dns(monkeypatch, {
+        "push.example": ["93.184.216.34"],
+        "localhost": ["127.0.0.1"],
+    })
     added = as_user("u-home").post("/game/notifications/push-subscriptions", json=sub).json()
     assert added == {"enabled": True, "public_key": "pub", "subscriptions": 1}
     bad = as_user("u-home").post("/game/notifications/push-subscriptions",
                                  json={**sub, "endpoint": "http://push.example/2"})
     assert bad.status_code == 400
+    for unsafe_endpoint in (
+        "https://127.0.0.1:8443/internal-ssrf-canary",
+        "https://[::1]/internal",
+        "https://localhost/internal",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/internal",
+        "https://push.example:8443/1",
+        "https://user:pass@push.example/1",
+    ):
+        resp = as_user("u-home").post(
+            "/game/notifications/push-subscriptions",
+            json={"endpoint": unsafe_endpoint, "p256dh": "dummy-p256dh-key", "auth": "dummy-auth-key"},
+        )
+        assert resp.status_code == 400, f"expected 400 for {unsafe_endpoint}"
+    assert sender.calls == []
     gone = as_user("u-home").request("DELETE", "/game/notifications/push-subscriptions",
                                      json={"endpoint": sub["endpoint"]}).json()
     assert gone["subscriptions"] == 0
