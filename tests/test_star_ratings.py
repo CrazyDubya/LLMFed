@@ -3,6 +3,7 @@
 import pytest
 
 from game_service import star_rating_service as stars
+from models.game_models import MatchDB
 
 
 @pytest.fixture
@@ -56,3 +57,25 @@ def test_the_list_says_where_you_disagree(seen, monkeypatch):
     monkeypatch.setattr(stars, "KEPT", 1)
     give(seen.as_user("r"), "m", 5)
     assert [r["match_id"] for r in seen.get("/worlds/w/my-stars")["favorites"]] == ["m"]
+
+
+def test_a_shows_results_are_its_matches_with_your_stars(seen):
+    give(seen, "m", 5)
+    rows = seen.get("/shows/big/results")
+    assert [r["id"] for r in rows] == ["m", "n", "late"]
+    for row in rows:
+        assert row.pop("my_stars") == seen.get(f"/matches/{row['id']}/my-stars")
+        assert row == seen.get(f"/matches/{row['id']}")
+    outside = seen.as_user("stranger").get("/shows/big/results")
+    assert [r["my_stars"] for r in outside] == [None] * 3
+    seen.get("/shows/nope/results", 404)
+
+
+def test_a_shows_results_hide_a_planned_finish_from_everyone_but_the_booker(seen):
+    s = seen.small
+    s.db.get(MatchDB, "late").winner_id = "ana"
+    s.db.commit()
+    assert seen.get("/shows/big/results")[2]["winner_id"] == "ana"
+    rows = seen.as_user("b").get("/shows/big/results")
+    assert rows[2]["winner_id"] is None and rows[2]["id"] == "late"
+    assert rows[0]["winner_id"] == seen.get("/matches/m")["winner_id"]

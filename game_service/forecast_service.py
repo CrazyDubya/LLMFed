@@ -30,6 +30,7 @@ from game_service import business_office, card_balance_service, culture_service,
 from game_service import viewership_service as vs
 from game_service.divisions import PRONOUNS
 from game_service.show_simulation_service import _calculate_card_psychology_bonus
+from models.defaults import unless_none
 from models.game_models import (
     ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
     WrestlerRelationshipDB, WrestlerStatsDB,
@@ -73,7 +74,7 @@ def _states(wrestlers: List[GameWrestlerDB], stats: Dict[str, WrestlerStatsDB],
         out.append(MatchParticipantState(
             wrestler_id=w.id, name=w.name,
             health=w.condition if w.condition is not None else 100,
-            stats={k: int((getattr(st, k, None) or 50) * mod) for k in STATS},
+            stats={k: int(unless_none(getattr(st, k, None), 50) * mod) for k in STATS},
             finisher_name=w.finisher_name or "Finisher", alignment=w.alignment or "face", team=p.team,
             signature_moves=sigs, charisma_style=personality.get("charisma_style", "humble"),
             pronouns=PRONOUNS.get(w.gender or "male", "he/him"),
