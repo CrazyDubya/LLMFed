@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from game_service import lookups
 from game_service.booking_vision_service import PUSH_TIERS, generate_federation_vision
 from game_service.lifecycle_constants import (
     PUSH_COLD_ACT_MARGIN,
@@ -65,17 +66,17 @@ def _isolated_random() -> Iterator[None]:
 
 
 def get_vision(db: Session, federation_id: str) -> Optional[BookingVisionDB]:
-    return db.query(BookingVisionDB).filter(BookingVisionDB.federation_id == federation_id).first()
+    return lookups.one(db, BookingVisionDB, federation_id=federation_id)
 
 
 def roster(db: Session, federation: GameFederationDB) -> List[GameWrestlerDB]:
     """Everyone under an active contract, injured wrestlers included."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
+    return lookups.rows(db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == federation.id,
         ContractDB.world_id == federation.world_id,
         ContractDB.status == "active",
         GameWrestlerDB.is_active.is_(True),
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
+    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id))
 
 
 def _log(vision: BookingVisionDB, game_date: Optional[str], change: str, reason: str) -> None:
@@ -96,8 +97,7 @@ def draft_vision(db: Session, federation: GameFederationDB, game_date: Optional[
     old_log = list(old.adaptation_log or []) if old else []
     if old is not None:
         db.delete(old)
-    db.query(WrestlerPushDB).filter(WrestlerPushDB.federation_id == federation.id).delete(
-        synchronize_session=False)
+    db.query(WrestlerPushDB).filter(WrestlerPushDB.federation_id == federation.id).delete()
     db.flush()
     with _isolated_random():
         vision = generate_federation_vision(db, federation, roster(db, federation))
@@ -149,9 +149,7 @@ def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Opt
 # -- Push tiers ------------------------------------------------------------------
 
 def _push_row(db: Session, federation: GameFederationDB, wrestler_id: str) -> WrestlerPushDB:
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation.id, WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=federation.id, wrestler_id=wrestler_id)
     if push is None:
         push = WrestlerPushDB(world_id=federation.world_id, federation_id=federation.id,
                               wrestler_id=wrestler_id, push_tier=DEFAULT_TIER, weeks_at_tier=0)

@@ -457,8 +457,8 @@ async def health_check():
 
 
 @router.get("/metrics/performance", tags=["monitoring"], summary="Performance Metrics")
-async def get_performance_metrics(current_user: TokenData = Depends(get_current_user)):
-    """Get performance metrics for API endpoints.
+async def get_performance_metrics(current_user: TokenData = Depends(require_role("admin"))):
+    """Performance metrics by route, for admins.
 
     Distinct path from GET /metrics (metrics_routes.py's system-wide
     snapshot — LLM budget/circuit breaker/websocket stats) — the two
@@ -479,7 +479,7 @@ async def reset_performance_metrics(current_user: TokenData = Depends(require_ro
 
 
 @router.get("/api/tags", summary="List available LLM models from proxy", tags=["engine"])
-async def list_proxy_models(current_user: TokenData = Depends(get_current_user)):
+def list_proxy_models(current_user: TokenData = Depends(get_current_user)):
     """Fetch model IDs from the local LLM proxy."""
     base = os.getenv("OPENAI_API_BASE", "http://127.0.0.1:11434/v1")
     url = f"{base.rstrip('/')}/models"
@@ -570,7 +570,7 @@ async def scheduler_resume_world(world_id: str):
 
 
 @router.get("/worlds/{world_id}/shows", summary="List all shows in a world", tags=["engine"])
-async def list_world_shows(
+def list_world_shows(
     world_id: str,
     limit: int = Query(50, ge=1, le=200),
     completed_only: bool = False,

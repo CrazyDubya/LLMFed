@@ -185,17 +185,18 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                                       query={"limit": a.get("limit", 200)}),
     },
     "list_free_agents": {
-        "description": "Wrestlers without a contract that you could sign.",
+        "description": "Wrestlers without a contract that you could sign, with the weekly pay each one asks for.",
         "inputSchema": _schema({}),
         "run": lambda c, a: c.request("GET", f"/game/worlds/{c.world_id()}/free-agents"),
     },
     "sign_free_agent": {
-        "description": "Offer a free agent a contract. It's settled when the day advances.",
+        "description": "Offer a free agent a contract. Without salary_weekly you pay their asking price; offer more to beat a rival. "
+                       "It's settled when the day advances.",
         "inputSchema": _schema({"wrestler_id": S, "salary_weekly": {"type": "number"}}, ["wrestler_id"]),
         "run": lambda c, a: c.request("POST", f"/game/worlds/{c.world_id()}/actions", {
             "action_type": "sign_wrestler",
             "action_data": {"wrestler_id": a["wrestler_id"], "federation_id": c.federation_id(),
-                            "salary_weekly": a.get("salary_weekly", 1000)}}),
+                            **({"salary_weekly": a["salary_weekly"]} if a.get("salary_weekly") is not None else {})}}),
     },
     "create_show": {
         "description": "Schedule a show for your promotion on a future game date (YYYY-MM-DD).",

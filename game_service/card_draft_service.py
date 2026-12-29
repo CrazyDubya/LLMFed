@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import draft_orders, intent_service, llm_policy
+from game_service import draft_orders, intent_service, llm_policy, lookups
 from game_service import show_service
 from game_service.ppv_calendar_service import get_next_ppv
 from models.game_models import (
@@ -130,7 +130,7 @@ def _reason(item: dict, names: Dict[str, str], feuds: List[tuple], request: Opti
 
 def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
     if seg.segment_type == "match" and seg.match_id:
-        match = db.query(MatchDB).filter(MatchDB.id == seg.match_id).first()
+        match = lookups.by_id(db, MatchDB, seg.match_id)
         if match is None:
             return None
         parts = db.query(MatchParticipantDB).filter(
@@ -149,7 +149,7 @@ def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
             "planned_finish": match.finish_type or "pinfall",
         }
     if seg.segment_type == "promo" and seg.promo_id:
-        promo = db.query(PromoDB).filter(PromoDB.id == seg.promo_id).first()
+        promo = lookups.by_id(db, PromoDB, seg.promo_id)
         if promo is None:
             return None
         return {"kind": "promo", "segment_id": seg.id, "position": seg.position, "wrestler_id": promo.wrestler_id}
@@ -216,7 +216,7 @@ def draft(db: Session, show: ShowDB, orders: Optional[draft_orders.Orders] = Non
     champs = {c.id: c for c in db.query(ChampionshipDB).filter(ChampionshipDB.id.in_(champ_ids))} if champ_ids else {}
     for c in champs.values():
         if c.current_holder_id and c.current_holder_id not in names:
-            holder = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == c.current_holder_id).first()
+            holder = lookups.by_id(db, GameWrestlerDB, c.current_holder_id)
             if holder:
                 names[holder.id] = holder.name
     requests = {}
@@ -301,7 +301,7 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
 
 
 def _name(db: Session, wrestler_id: str) -> str:
-    w = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+    w = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if w is None:
         raise DraftError("A wrestler on this draft is no longer in the world.")
     return w.name
