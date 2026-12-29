@@ -7,8 +7,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_world, require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation, can_read_world, require_host_if_shared, require_world_write_access,
+)
 from api_gateway.security import get_current_user, TokenData
+from api_gateway.show_views import show_view
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest, SegmentUpdateRequest,
@@ -234,8 +237,8 @@ def _serialize_segments(
             response.stipulation = segment.match.stipulation
             response.is_title_match = bool(segment.match.is_title_match)
             response.championship_id = segment.match.championship_id
-            response.planned_finish = segment.match.finish_type
             if can_book or segment.match.is_completed:
+                response.planned_finish = segment.match.finish_type
                 response.planned_winner_id = segment.match.winner_id
         if segment.angle:
             _fill_angle_cast(db, segment, response, can_book=can_book)
@@ -272,8 +275,9 @@ def api_get_show_card(
     segments = get_show_card(db, show_id)
     impact = show.audience_impact or {}
     house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
+    show_money = can_read_federation(db, current_user, show.world_id, show.federation_id)
     return ShowCardResponse(
-        show=ShowResponse.model_validate(show),
+        show=show_view(show, show_money),
         segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
         joint=_joint_info(db, show),
         house_report=house_report,
