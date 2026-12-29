@@ -200,12 +200,23 @@ class TestHealthRoutes:
         assert "version" in body
         assert "services" in body
 
-    def test_metrics_endpoint(self):
+    @pytest.mark.parametrize("path", ["/metrics", "/health/llm", "/metrics/performance"])
+    def test_the_servers_own_numbers_are_for_admins(self, path):
+        assert client.get(path).status_code == 403
+
+    def test_metrics_endpoint(self, as_admin):
         resp = client.get("/metrics/performance")
         assert resp.status_code == 200
         body = resp.json()
         assert "endpoints" in body
         assert "timestamp" in body
+
+    def test_requests_are_measured_by_route_not_by_address(self, as_admin):
+        client.get("/game/worlds/one-world")
+        client.get("/no/such/one-world")
+        measured = client.get("/metrics/performance").json()["endpoints"]
+        assert "GET /game/worlds/{world_id}" in measured
+        assert not [name for name in measured if "one-world" in name]
 
     def test_metrics_reset_is_for_admins(self):
         assert client.post("/metrics/performance/reset").status_code == 403

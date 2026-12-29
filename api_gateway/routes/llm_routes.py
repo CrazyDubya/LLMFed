@@ -21,7 +21,7 @@ class LLMSettingsUpdate(BaseModel):
     mode: Optional[str] = Field(default=None, description="off, key_moments or full")
     daily_budget_usd: Optional[float] = Field(default=None, ge=0)
     clear_daily_budget: bool = Field(
-        default=False, description="Remove the daily cap (daily_budget_usd is ignored)",
+        default=False, description="Remove the daily cap, where the server allows it (daily_budget_usd is ignored)",
     )
     overrides: Optional[Dict[str, bool]] = None
     big_nights: Optional[Literal["yours", "all", "none"]] = Field(
@@ -72,6 +72,10 @@ def api_update_llm_settings(
     unknown = sorted(set(data.overrides or {}) - set(llm_policy.FEATURES))
     if unknown:
         raise HTTPException(status_code=422, detail=f"unknown features: {', '.join(unknown)}")
+
+    most = llm_policy.world_budget_max()
+    if most is not None and (data.clear_daily_budget or (data.daily_budget_usd or 0) > most):
+        raise HTTPException(status_code=422, detail=f"A world on this server can spend at most ${most:.2f} a day on AI.")
 
     settings = llm_policy.get_settings(world)
     if data.mode is not None:
