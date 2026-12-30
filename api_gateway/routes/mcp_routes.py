@@ -126,7 +126,8 @@ async def mcp_endpoint(request: Request, db: Session = Depends(get_db_sync)) -> 
     client = LocalClient(request.app, request.headers.get("host", "localhost"), token, asyncio.get_running_loop())
     if _tool_threads is None:
         _tool_threads = anyio.CapacityLimiter(MAX_TOOL_CALLS)
-    reply = await anyio.to_thread.run_sync(llmfed_mcp.handle, client, message, limiter=_tool_threads)
+    # anyio 4.17+ unconditionally imports typing.Unpack (3.11+), which mypy under python_version=3.10 collapses to Any.
+    reply = await anyio.to_thread.run_sync(llmfed_mcp.handle, client, message, limiter=_tool_threads)  # type: ignore[arg-type]
     return Response(status_code=202) if reply is None else JSONResponse(reply)
 
 
