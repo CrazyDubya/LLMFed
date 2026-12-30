@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -125,6 +126,14 @@ def get_password_hash(password: str) -> str:
 def generate_api_key() -> str:
     """Generate a random 48-character API key."""
     return secrets.token_urlsafe(36)
+
+
+_VALID_API_KEY_RE = re.compile(r"^[\x21-\x7e]+$")
+
+
+def hash_api_key(api_key: str) -> str:
+    """Return the lowercase 64-character SHA-256 hex digest of an API key."""
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +316,53 @@ async def get_websocket_user(
     )
 
 
+async def require_websocket_world_access(world_id: str, user: TokenData) -> None:
+    """Require world read authorization (player, spectator, or admin) before accepting a WebSocket.
+
+    Uses a short-lived async session so open sockets do not hold pooled DB connections.
+    Non-existent and unauthorized worlds receive the same 1008 rejection reason so
+    outsiders cannot enumerate valid world IDs.
+    """
+    from models.core_models import PlayerDB, WorldDB, WorldSpectatorDB
+
+    async with AsyncSessionLocal() as db:
+        world_exists = (
+            await db.execute(select(WorldDB.id).where(WorldDB.id == world_id))
+        ).scalar_one_or_none()
+        if world_exists is None:
+            raise WebSocketException(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="World not found",
+            )
+        if user.role == "admin":
+            return
+        is_player = (
+            await db.execute(
+                select(PlayerDB.id).where(
+                    PlayerDB.world_id == world_id,
+                    PlayerDB.user_id == user.user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if is_player is not None:
+            return
+        is_spectator = (
+            await db.execute(
+                select(WorldSpectatorDB.id).where(
+                    WorldSpectatorDB.world_id == world_id,
+                    WorldSpectatorDB.user_id == user.user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if is_spectator is not None:
+            return
+
+    raise WebSocketException(
+        code=status.WS_1008_POLICY_VIOLATION,
+        reason="World not found",
+    )
+
+
 def require_role(*allowed_roles: str):
     """Dependency factory: require the authenticated user to have one of the allowed roles.
 
@@ -416,11 +472,18 @@ async def _authenticate_bot_token(token: str, request: Request, db: AsyncSession
 
 
 async def _authenticate_api_key(api_key: str, db: AsyncSession) -> TokenData:
-    """Look up a user by API key using the request's async database session."""
+    """Look up a user by SHA-256 API key digest using the request's async database session."""
     from models.game_models import UserDB
 
+    if not isinstance(api_key, str) or not _VALID_API_KEY_RE.fullmatch(api_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+        )
+
+    digest = hash_api_key(api_key)
     result = await db.execute(
-        select(UserDB).where(UserDB.api_key == api_key, UserDB.is_active.is_(True))
+        select(UserDB).where(UserDB.api_key == digest, UserDB.is_active.is_(True))
     )
     user = result.scalar_one_or_none()
     if user is None:
