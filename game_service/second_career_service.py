@@ -24,7 +24,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import road_agent_service, rng, world_notes
+from game_service import lookups, rng, road_agent_service, world_notes
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, RefereeDB, SchoolDB, WorldDB, WrestlerStatsDB,
 )
@@ -57,7 +58,7 @@ def jobs_for(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB) -> Li
     """What they could do at this promotion, the best fit first. Anybody can learn to count to three."""
     from game_service.school_service import MENTOR_MIN_PSYCHOLOGY
 
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     talk, charm, reads = ((stats.mic_skill or 0), (stats.charisma or 0), (stats.psychology or 0)) if stats else (0, 0, 0)
     fits = {"referee": 45}
     if talk >= 55:
@@ -85,9 +86,9 @@ def _start(db: Session, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB
         side = w.alignment if w.alignment in ("face", "heel", "tweener") else "face"
         manager = create_manager(db, world.id, w.name, alignment=side, archetype="old_school", federation_id=fed.id,
                                  gender=w.gender or "male", catchphrase=w.catchphrase, commit=False)
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
         if stats is not None:
-            manager.charisma, manager.mic_skill = stats.charisma or 50, stats.mic_skill or 50
+            manager.charisma, manager.mic_skill = unless_none(stats.charisma, 50), unless_none(stats.mic_skill, 50)
     elif job == "trainer":
         school = _open_school(db, fed.id)
         if school is None:
