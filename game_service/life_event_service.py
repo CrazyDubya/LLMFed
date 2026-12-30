@@ -22,6 +22,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, LifeEventDB, PlayerDB, WorldDB
 
 RESPONSES = ("time_off", "help", "money", "privacy")
@@ -137,7 +138,7 @@ def _settle(db: Session, event: LifeEventDB, game_date: str) -> None:
     """The weight comes off: their home life steadies, and a hard time stops here."""
     from game_service.persona_service import STRUGGLE_LABELS
     from models.game_models import WrestlerBackstoryDB
-    home = db.query(WrestlerBackstoryDB).filter_by(wrestler_id=event.wrestler_id).first()
+    home = lookups.one(db, WrestlerBackstoryDB, wrestler_id=event.wrestler_id)
     if home is not None:
         home.personal_life_stability = min(100, (home.personal_life_stability or 0) + RIGHT_STABILITY)
     if (event.morale_impact or 0) < 0:

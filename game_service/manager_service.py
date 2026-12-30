@@ -11,6 +11,7 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import (
     ManagerDB, ManagerClientDB, GameWrestlerDB, GameNarrativeLogDB,
 )
@@ -275,8 +276,8 @@ def remove_manager(
     if not bond:
         return False
 
-    manager = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
-    wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
+    manager = lookups.by_id(db, ManagerDB, bond.manager_id)
+    wrestler = lookups.by_id(db, GameWrestlerDB, bond.client_wrestler_id)
     _end_manager_bond(db, bond, manager, wrestler, game_date, was_fired)
     db.commit() if commit else db.flush()
     return True
@@ -304,7 +305,7 @@ def get_manager_clients(db: Session, manager_id: str) -> list:
     ).all()
     result = []
     for bond in bonds:
-        wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, bond.client_wrestler_id)
         result.append({
             "bond": bond,
             "client_name": wrestler.name if wrestler else "Unknown",
@@ -320,6 +321,16 @@ class RingsideManagers:
         self._bonds: dict[str, ManagerClientDB | None] = {}
         self._managers: dict[str, ManagerDB | None] = {}
 
+    def expect(self, wrestler_ids) -> None:
+        """Find everyone's bond in one go. Most wrestlers have nobody at ringside."""
+        ids = {wid for wid in wrestler_ids if wid not in self._bonds}
+        if ids:
+            self._bonds.update((wid, None) for wid in ids)
+            for bond in self.db.query(ManagerClientDB).filter(
+                    ManagerClientDB.client_wrestler_id.in_(ids), ManagerClientDB.is_active.is_(True)):
+                if self._bonds[bond.client_wrestler_id] is None:
+                    self._bonds[bond.client_wrestler_id] = bond
+
     def resolve(self, wrestler_id: str) -> tuple[ManagerClientDB | None, ManagerDB | None]:
         if wrestler_id not in self._bonds:
             self._bonds[wrestler_id] = self.db.query(ManagerClientDB).filter_by(
@@ -330,7 +341,7 @@ class RingsideManagers:
             return None, None
 
         if bond.manager_id not in self._managers:
-            self._managers[bond.manager_id] = self.db.query(ManagerDB).filter_by(id=bond.manager_id).first()
+            self._managers[bond.manager_id] = lookups.by_id(self.db, ManagerDB, bond.manager_id)
         return bond, self._managers[bond.manager_id]
 
 
@@ -395,16 +406,25 @@ def generate_manager_promo(
     client_wrestler_id: str,
     target_wrestler_id: str = None,
     promo_type: str = "in_ring",
+    *,
+    world_id: str | None = None,
 ) -> dict:
     """Generate a promo where the manager speaks on behalf of their client.
 
     Uses the manager's archetype to shape voice and content.
     """
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
-    client = db.query(GameWrestlerDB).filter_by(id=client_wrestler_id).first()
-    target = db.query(GameWrestlerDB).filter_by(id=target_wrestler_id).first() if target_wrestler_id else None
+    manager = lookups.by_id(db, ManagerDB, manager_id)
+    if not manager or (world_id is not None and manager.world_id != world_id):
+        return {"content": "", "quality": 0, "heat": 0}
+    scoped_world_id = world_id or manager.world_id
+    client = lookups.by_id(db, GameWrestlerDB, client_wrestler_id)
+    if client and client.world_id != scoped_world_id:
+        client = None
+    target = lookups.by_id(db, GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
+    if target and target.world_id != scoped_world_id:
+        target = None
 
-    if not manager or not client:
+    if not client:
         return {"content": "", "quality": 0, "heat": 0}
 
     archetype = manager.archetype
@@ -456,7 +476,7 @@ def generate_manager_promo(
 def calculate_interference_chance(db: Session, manager_id: str) -> float:
     """Calculate the probability that a manager will successfully interfere
     in a match.  Returns 0.0 - 1.0."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = lookups.by_id(db, ManagerDB, manager_id)
     if not manager:
         return 0.0
     return _interference_chance(manager)
@@ -480,7 +500,7 @@ def attempt_interference(
 ) -> dict:
     """Attempt manager interference in a match.  Returns whether it succeeded
     and a narrative description."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = lookups.by_id(db, ManagerDB, manager_id)
     return attempt_manager_interference(manager)
 
 
