@@ -86,7 +86,7 @@ def test_calls_use_opponents_not_teammates(db, monkeypatch, match_type, legacy):
     _stats(db, star, stamina=50)
     _stats(db, partner, power=100)
     _stats(db, foe, power=10)
-    monkeypatch.setattr(play, "_roll", lambda *args: 0.5)
+    monkeypatch.setattr(play.rng, "isolated_roll", lambda *args: 0.5)
 
     play.call(db, world, star.id, match.id, "feel_out")
     state = play.view(db, world, star.id)

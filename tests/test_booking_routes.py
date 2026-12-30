@@ -1778,6 +1778,7 @@ def test_patch_promo_and_angle_segments_in_place_with_surprise_privacy(booking_c
     assert public_angle["description"] == surprise_service.HIDDEN_DESCRIPTION
     assert public_angle["promo_speaker"] is None
     assert public_angle["surprise_type"] is None
+    assert public_angle["partners"] is None and public_angle["against"] is None and public_angle["ends"] is None
 
 
 def test_patch_segment_rejects_completed_or_canceled_show_and_completed_segment(booking_client):
@@ -2010,6 +2011,7 @@ def test_patch_preserves_group_cast_and_enforces_roster(booking_client):
         "partners": [partner], "against": [rival], "description": "Four-way brawl",
     })
     assert angle.status_code == 201, angle.text
+    assert angle.json()["partners"] == [partner] and angle.json()["against"] == [rival]
     seg = angle.json()["id"]
     patched = b.client.patch(f"{base}/segments/{seg}", json={"planned_duration_minutes": 8})
     assert patched.status_code == 200, patched.text

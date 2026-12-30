@@ -51,7 +51,7 @@ RULES: Dict[str, dict] = {
 # against the last two, and a win counts for both partners.
 TEAM_MATCHES = ("tag_team", "mixed_tag")
 # Match types fought between two sides where a win counts for the whole side.
-SIDE_MATCHES = TEAM_MATCHES + ("war_games",)
+SIDE_MATCHES = TEAM_MATCHES + ("war_games", "handicap")
 # Match types no title can ride on.
 NO_TITLES = ("war_games",)
 # Ticks between entrants in War Games, and between pods opening in the Chamber.

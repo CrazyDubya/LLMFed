@@ -302,6 +302,7 @@ def test_surprise_legend_allows_contracted_target_and_rejects_rival_target(booki
     legend_id, contracted_id, rival_wrestler_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
     _sign(b, contracted_id)
     with b.sessions.begin() as s:
+        s.query(ContractDB).filter(ContractDB.wrestler_id.in_([legend_id, rival_wrestler_id])).delete()
         legend = s.get(GameWrestlerDB, legend_id)
         legend.retirement_date = "2020-01-01"
         legend.is_active = False

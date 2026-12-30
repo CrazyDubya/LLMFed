@@ -915,6 +915,8 @@ it('edits a booked promo and angle in place via PATCH', async () => {
     path: '/game/shows/show/segments/seg-a1',
     body: {
       angle_kind: 'attack',
+      partners: [],
+      against: [],
       wrestler_id: 'a',
       target_wrestler_id: 'c',
       surprise: false,

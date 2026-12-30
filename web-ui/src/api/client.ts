@@ -5613,6 +5613,9 @@ export interface SegmentUpdate {
   turn_wrestler_id?: string | null;
   turn_alignment?: 'face' | 'heel' | null;
   angle_kind?: AngleKind;
+  partners?: string[] | null;
+  against?: string[] | null;
+  ends?: 'clean' | 'brawl' | null;
   surprise?: boolean;
   description?: string | null;
   planned_duration_minutes?: number;

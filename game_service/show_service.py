@@ -1056,6 +1056,8 @@ def _update_angle_segment(
     partners = updates.get("partners", existing_angle.get("partners")) or []
     against = updates.get("against", existing_angle.get("against")) or []
     ends = updates.get("ends", existing_angle.get("ends"))
+    if new_surprise and (partners or against):
+        raise ValueError("A surprise works with one arrival: book the group without it")
     angle_service.check_group(db, new_kind, new_wrestler_id, new_target_id, partners, against)
     ids = {wid for wid in (new_wrestler_id, new_target_id, *partners, *against) if wid}
     signed = ids - {new_wrestler_id} if new_surprise else ids
@@ -1070,6 +1072,12 @@ def _update_angle_segment(
 
     lead = wrestlers[new_wrestler_id]
     target = wrestlers.get(new_target_id) if new_target_id else None
+    if new_kind == "betrayal" and angle_service.shared_stable(db, lead.id, target.id) is None:
+        raise ValueError("Betrayal requires two wrestlers from the same stable")
+    if new_kind == "signing":
+        from game_service import contract_signing_service
+        if contract_signing_service.next_ppv(db, show) is None:
+            raise ValueError("Schedule a pay-per-view after this show first: the signing books its match")
     new_angle_payload: dict = {
         **({"partners": partners} if partners else {}),
         **({"against": against} if against else {}),
@@ -1084,6 +1092,8 @@ def _update_angle_segment(
         surprise_kind = surprise_service.kind_for(db, lead, federation_id, show.game_date)
         if surprise_kind is None:
             raise ValueError(surprise_service.why_not(db, lead, federation_id, show.game_date))
+        if surprise_kind != "legend":
+            _require_federation_roster(db, show, [lead.id], booked_by_federation_id=federation_id)
         world = db.get(WorldDB, show.world_id)
         lead_days = surprise_service.safe_days_between(world.current_game_date, show.game_date) if world else None
         if lead_days is not None and lead_days > surprise_service.MAX_LEAD_DAYS:

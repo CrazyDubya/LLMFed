@@ -98,6 +98,9 @@ interface Segment extends PromoDetails, Omit<SurpriseDetails, 'is_completed' | '
   participants: MatchParticipant[];
   booked_by_federation_id?: string | null;
   angle_kind?: AngleKind | null;
+  partners?: string[] | null;
+  against?: string[] | null;
+  ends?: 'clean' | 'brawl' | null;
   match_type?: string | null;
   stipulation?: string | null;
   is_title_match?: boolean | null;
@@ -470,6 +473,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setPromoTarget(seg.promo_target?.wrestler_id || '');
       setPromoTurn('');
       setSurprise(Boolean(seg.surprise_type));
+      setGroup({ partners: seg.partners ?? [], against: seg.against ?? [] });
+      setSigningEnds(seg.ends ?? 'clean');
     }
   };
 
@@ -1307,6 +1312,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         } else if (editingAngle) {
                           await api.updateShowSegment(showId, editingAngle.id, {
                             angle_kind: segmentKind as AngleKind,
+                            ...(canGroup ? cast : { partners: [], against: [] }),
+                            ...(segmentKind === 'signing' ? { ends: signingEnds } : {}),
                             wrestler_id: promoWrestler,
                             target_wrestler_id: promoTarget || null,
                             surprise,

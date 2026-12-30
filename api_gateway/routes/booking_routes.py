@@ -260,6 +260,10 @@ def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentR
         response.surprise_type = surprise.get("type")
         response.surprise_leaked = bool(surprise.get("leaked_by"))
         response.surprise_pop = surprise.get("pop")
+    if can_book:
+        response.partners = angle.get("partners") or []
+        response.against = angle.get("against") or []
+        response.ends = angle.get("ends")
     for key, field in (("wrestler_id", "promo_speaker"), ("target_wrestler_id", "promo_target")):
         wrestler = db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
         if wrestler is not None:

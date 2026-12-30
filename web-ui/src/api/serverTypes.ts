@@ -1487,7 +1487,7 @@ export interface SegmentUpdateRequest {
   promo_type?: string | null;
   turn_wrestler_id?: string | null;
   turn_alignment?: 'face' | 'heel' | null;
-  angle_kind?: 'backstage' | 'interview' | 'attack' | null;
+  angle_kind?: 'backstage' | 'interview' | 'attack' | 'signing' | 'betrayal' | 'celebration' | null;
   partners?: string[] | null;
   against?: string[] | null;
   ends?: 'clean' | 'brawl' | null;
@@ -1599,6 +1599,9 @@ export interface ShowSegmentResponse {
   promo_turn_result?: string | null;
   booked_by_federation_id?: string | null;
   angle_kind?: string | null;
+  partners?: string[] | null;
+  against?: string[] | null;
+  ends?: string | null;
   surprise_type?: string | null;
   surprise_leaked?: boolean | null;
   surprise_pop?: number | null;

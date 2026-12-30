@@ -980,7 +980,10 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_alignment: Optional[str] = None
     promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
-    angle_kind: Optional[str] = None  # backstage, interview, attack or betrayal
+    angle_kind: Optional[str] = None
+    partners: Optional[List[str]] = None
+    against: Optional[List[str]] = None
+    ends: Optional[str] = None
     # A surprise debut, return or legend. Hidden (with the cast) from anyone who can't book the show.
     surprise_type: Optional[str] = None
     surprise_leaked: Optional[bool] = None
@@ -1026,7 +1029,7 @@ class SegmentUpdateRequest(BaseModel):
     promo_type: Optional[str] = Field(default=None, pattern=r"^(in_ring|backstage|interview)$")
     turn_wrestler_id: Optional[str] = None
     turn_alignment: Optional[Literal["face", "heel"]] = None
-    angle_kind: Optional[Literal["backstage", "interview", "attack"]] = None
+    angle_kind: Optional[Literal["backstage", "interview", "attack", "signing", "betrayal", "celebration"]] = None
     partners: Optional[List[str]] = Field(default=None, max_length=5)
     against: Optional[List[str]] = Field(default=None, max_length=4)
     ends: Optional[Literal["clean", "brawl"]] = None

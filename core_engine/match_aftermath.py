@@ -562,7 +562,7 @@ def _update_relationships(db: Session, match: MatchDB,
 
 def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
     """Update tag team win/loss records after any match fought side against side."""
-    if not (match_rules.wins_as_side(match.match_type) or match.match_type == "handicap"):
+    if not match_rules.wins_as_side(match.match_type):
         return
 
     winners = {p.wrestler_id for p in participants if p.is_winner}

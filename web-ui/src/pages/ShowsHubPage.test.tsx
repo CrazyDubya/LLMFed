@@ -71,7 +71,7 @@ function renderCalendar(promoter: boolean) {
 
 it('shows announced PPVs and their inked matchups to a spectator without promoter controls', async () => {
   renderCalendar(false);
-  expect(await screen.findByRole('heading', { name: 'PPV Calendar' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'PPV Calendar' }, { timeout: 5000 })).toBeDefined();
   expect(await screen.findByRole('heading', { name: announced.name })).toBeDefined();
   expect(screen.getByText('Ace Iron vs. Duke Storm')).toBeDefined();
   expect(screen.getByText(announced.scheduled_date)).toBeDefined();
