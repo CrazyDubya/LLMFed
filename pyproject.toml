@@ -65,6 +65,12 @@ allow_redefinition = true
 module = "sqlalchemy.*"
 follow_imports = "skip"
 
+# anyio 4.17+ imports TypeVarTuple/Unpack from typing (Python 3.11+), which
+# mypy collapses to Any under python_version = "3.10", breaking run_sync typing.
+[[tool.mypy.overrides]]
+module = "anyio.to_thread"
+follow_imports = "skip"
+
 # Files not brought up to standard yet. When you fix one, take it off. Don't
 # add to it: new files start checked, and so does the money and contract code.
 [[tool.mypy.overrides]]
