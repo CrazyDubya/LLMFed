@@ -4,7 +4,7 @@ import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -15,6 +15,7 @@ import CommissionPanel from '../components/CommissionPanel';
 import CelebrityPanel from '../components/CelebrityPanel';
 import CinematicPicker from '../components/CinematicPicker';
 import DraftCardPanel from '../components/DraftCardPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
@@ -22,7 +23,8 @@ import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import RoadAgentsPanel from '../components/RoadAgentsPanel';
-import { Skeleton } from '../components/ui';
+import { PageShell, Skeleton } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface MatchFormatInfo {
   label: string;
@@ -95,6 +97,16 @@ interface Segment extends PromoDetails, Omit<SurpriseDetails, 'is_completed' | '
   is_completed: boolean;
   participants: MatchParticipant[];
   booked_by_federation_id?: string | null;
+  angle_kind?: AngleKind | null;
+  partners?: string[] | null;
+  against?: string[] | null;
+  ends?: 'clean' | 'brawl' | null;
+  match_type?: string | null;
+  stipulation?: string | null;
+  is_title_match?: boolean | null;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
 }
 
 /** Same fallback the ratings use when a segment has no length yet. */
@@ -181,6 +193,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const { worldId } = useGame();
 
   const [show, setShow] = useState<CardShow | null>(null);
+  useDocumentTitle('Card Builder', show?.name);
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [joint, setJoint] = useState<JointShowInfo | null>(null);
@@ -189,9 +202,17 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [championships, setChampionships] = useState<any[]>([]);
 
   // Match booking form
+  const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
+  const editingSegment = segments.find(segment => segment.id === editingSegmentId) ?? null;
+  const editingMatch = editingSegment?.segment_type === 'match' ? editingSegment : null;
+  const editingPromo = editingSegment?.segment_type === 'promo' ? editingSegment : null;
+  const editingAngle = editingSegment && ['backstage', 'interview', 'angle'].includes(editingSegment.segment_type)
+    ? editingSegment : null;
+  const editingPromoOrAngle = editingPromo || editingAngle;
+
   const [selectedWrestlers, setSelectedWrestlers] = useState<string[]>([]);
   const [participantSearch, setParticipantSearch] = useState('');
-  const [matchType, setMatchType] = useState<MatchFormat>('singles');
+  const [matchType, setMatchType] = useState<string>('singles');
   const [matchSlotId, setMatchSlotId] = useState<string | null>(null);
   const matchSlot = segments.find(segment => segment.id === matchSlotId && segment.slot);
   const activeMatchType = matchSlot?.slot?.match_type || matchType;
@@ -259,7 +280,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
   const [surprise, setSurprise] = useState(false);
   const [signingEnds, setSigningEnds] = useState<'clean' | 'brawl'>('clean');
-  const isAngle = segmentKind !== 'promo' && !promoSlotId;
+  const isAngle = segmentKind !== 'promo' && !promoSlotId && !editingPromo;
   const needsTarget = isAngle && segmentKind !== 'interview' && segmentKind !== 'celebration';
   const [group, setGroup] = useState<{ partners: string[]; against: string[] }>({ partners: [], against: [] });
   const canGroup = isAngle && !surprise && GROUP_ANGLES.has(segmentKind);
@@ -343,6 +364,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const canRemoveSegment = (seg: Segment) => !seg.is_completed && (joint
     ? Boolean(pendingShow && federationId && bookedBy(seg) === federationId)
     : canDraft);
+  const canEditSegment = (seg: Segment) => !seg.slot && canRemoveSegment(seg)
+    && ['match', 'promo', 'backstage', 'interview', 'angle'].includes(seg.segment_type);
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();
@@ -378,45 +401,123 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     });
   };
 
+  const resetMatchForm = () => {
+    setSelectedWrestlers([]);
+    setParticipantSearch('');
+    setMatchType('singles');
+    setPlannedWinner('');
+    setPlannedFinish('pinfall');
+    setStipulation('');
+    setStakes('');
+    setRunInHelper('');
+    setRunInHelps('');
+    setMatchMinutes(null);
+    setIsTitleMatch(false);
+    setSelectedChampionship('');
+    setUnifyWith('');
+    setKickoff(false);
+    setRefereeId('');
+    setFilm(null);
+    setMatchSlotId(null);
+  };
+
+  const resetPromoForm = () => {
+    setPromoWrestler('');
+    setPromoTarget('');
+    setPromoTurn('');
+    setGroup({ partners: [], against: [] });
+    setSurprise(false);
+    setSigningEnds('clean');
+    setSegmentKind('promo');
+    setPromoMode(false);
+    setPromoSlotId(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingSegmentId(null);
+    resetMatchForm();
+    resetPromoForm();
+  };
+
+  const startEditSegment = (seg: Segment) => {
+    if (!canEditSegment(seg)) return;
+    setEditingSegmentId(seg.id);
+    setMatchSlotId(null);
+    setPromoSlotId(null);
+    setError('');
+    if (seg.segment_type === 'match') {
+      setPromoMode(false);
+      setMatchType(seg.match_type || 'singles');
+      setSelectedWrestlers(seg.participants.map(p => p.wrestler_id));
+      setParticipantSearch('');
+      setPlannedWinner(seg.planned_winner_id || '');
+      setPlannedFinish(seg.planned_finish || 'pinfall');
+      setStipulation(seg.stipulation || '');
+      setStakes('');
+      setIsTitleMatch(Boolean(seg.is_title_match));
+      setSelectedChampionship(seg.championship_id || '');
+    } else if (seg.segment_type === 'promo') {
+      setPromoMode(true);
+      setSegmentKind('promo');
+      setPromoWrestler(seg.promo_speaker?.wrestler_id || '');
+      setPromoTarget(seg.promo_target?.wrestler_id || '');
+      setPromoTurn(seg.promo_turn_wrestler_id && seg.promo_turn_alignment
+        ? `${seg.promo_turn_wrestler_id}:${seg.promo_turn_alignment}` : '');
+      setSurprise(false);
+    } else {
+      const kind: AngleKind = seg.angle_kind
+        || (seg.segment_type === 'angle' ? 'attack' : seg.segment_type as AngleKind);
+      setPromoMode(true);
+      setSegmentKind(kind);
+      setPromoWrestler(seg.promo_speaker?.wrestler_id || '');
+      setPromoTarget(seg.promo_target?.wrestler_id || '');
+      setPromoTurn('');
+      setSurprise(Boolean(seg.surprise_type));
+      setGroup({ partners: seg.partners ?? [], against: seg.against ?? [] });
+      setSigningEnds(seg.ends ?? 'clean');
+    }
+  };
+
   const bookMatch = async () => {
     if (bookingInFlight.current || !hasRequiredParticipants || missingChampionship || removing.current || (matchSlotId && !matchSlot)) return;
     bookingInFlight.current = true;
     setBooking(true);
     setError('');
     try {
-      await api.bookMatch(showId, {
-        participant_ids: selectedWrestlers,
-        match_type: activeMatchType,
-        planned_winner_id: plannedWinner || undefined,
-        planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
-        stipulation: stipulation || undefined,
-        stakes: chosenStakes || undefined,
-        interference: runInAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
-          ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
-        planned_duration_minutes: matchMinutes ?? undefined,
-        is_title_match: isTitleMatch,
-        championship_id: isTitleMatch ? selectedChampionship : undefined,
-        unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
-        kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
-        referee_id: refereeId && activeReferees.some(r => r.id === refereeId) ? refereeId : undefined,
-        cinematic: film && ['singles', 'tag_team'].includes(activeMatchType) ? film : undefined,
-        slot_id: matchSlotId ?? undefined,
-      });
+      const resolvedFinish = allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0];
+      if (editingMatch) {
+        await api.updateShowSegment(showId, editingMatch.id, {
+          participant_ids: selectedWrestlers,
+          match_type: activeMatchType,
+          planned_winner_id: plannedWinner || null,
+          planned_finish: resolvedFinish,
+          stipulation: stipulation || null,
+          is_title_match: isTitleMatch,
+          championship_id: isTitleMatch ? selectedChampionship : null,
+        });
+        setEditingSegmentId(null);
+      } else {
+        await api.bookMatch(showId, {
+          participant_ids: selectedWrestlers,
+          match_type: activeMatchType,
+          planned_winner_id: plannedWinner || undefined,
+          planned_finish: resolvedFinish,
+          stipulation: stipulation || undefined,
+          stakes: chosenStakes || undefined,
+          interference: runInAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
+            ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
+          planned_duration_minutes: matchMinutes ?? undefined,
+          is_title_match: isTitleMatch,
+          championship_id: isTitleMatch ? selectedChampionship : undefined,
+          unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
+          kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
+          referee_id: refereeId && activeReferees.some(r => r.id === refereeId) ? refereeId : undefined,
+          cinematic: film && ['singles', 'tag_team'].includes(activeMatchType) ? film : undefined,
+          slot_id: matchSlotId ?? undefined,
+        });
+      }
       // Reset form and reload
-      setSelectedWrestlers([]);
-      setParticipantSearch('');
-      setPlannedWinner('');
-      setStipulation('');
-      setStakes('');
-      setRunInHelper('');
-      setRunInHelps('');
-      setMatchMinutes(null);
-      setIsTitleMatch(false);
-      setUnifyWith('');
-      setKickoff(false);
-      setRefereeId('');
-      setFilm(null);
-      setMatchSlotId(null);
+      resetMatchForm();
       await loadData();
     } catch (err) {
       setError(getErrorMessage(err));
@@ -434,6 +535,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     setError('');
     try {
       await api.removeShowSegment(showId, segmentId);
+      if (segmentId === editingSegmentId) cancelEdit();
       setSegments(current => current.filter(segment => segment.id !== segmentId));
       await refreshCard();
     } catch (err) {
@@ -468,7 +570,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const startMinutes = segmentStartMinutes(segments);
   const runningTime = segments.reduce((total, seg) => total + segmentMinutes(seg), 0);
 
-  const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
+  const bookedIds = new Set(
+    segments
+      .filter(seg => seg.id !== editingSegmentId)
+      .flatMap(seg => seg.participants.map(p => p.wrestler_id)),
+  );
 
   const availableRoster = roster.filter(w => !bookedIds.has(w.id));
   const normalizedParticipantSearch = participantSearch.trim().toLowerCase();
@@ -491,15 +597,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <Skeleton lines={6} className="mx-auto max-w-3xl" label="Loading the card" />
-      </div>
+      </PageShell>
     );
   }
 
   if (!show) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <div className="max-w-6xl mx-auto">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
@@ -508,7 +614,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             Back to your shows
           </Link>
         </div>
-      </div>
+      </PageShell>
     );
   }
 
@@ -540,43 +646,47 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   };
 
   const chooseMatchSlot = (id: string | null) => {
+    setEditingSegmentId(null);
     setMatchSlotId(id);
     setSelectedWrestlers([]);
     setPlannedWinner('');
   };
 
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">
-              Card Builder: {show.name}
-            </h1>
-            <p className="text-sm text-gray-400">
-              {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
-              {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
-              {brandName && ` | ${brandName} brand: its wrestlers and new signings only`}
-            </p>
-          </div>
-          <div className="flex gap-3">
-            {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
-            {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
-              className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
-              {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
-            </button>}
-            <Link
-              to={`/show/${showId}`}
-              className="px-4 py-2 bg-panel border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
-            >
-              View Show
-            </Link>
-            <Link to="/promoter/shows" className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-              Back to your shows
-            </Link>
-          </div>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-6 py-4">
+      <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">
+            Card Builder: {show.name}
+          </h1>
+          <p className="text-sm text-gray-400">
+            {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
+            {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
+            {brandName && ` | ${brandName} brand: its wrestlers and new signings only`}
+          </p>
         </div>
-      </header>
+        <div className="flex gap-3">
+          {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
+          {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
+            className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
+            {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
+          </button>}
+          <Link
+            to={`/show/${showId}`}
+            className="px-4 py-2 bg-panel border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
+          >
+            View Show
+          </Link>
+          <Link to="/promoter/shows" className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            Back to your shows
+          </Link>
+        </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       {presetStatus === 'saved' && (
         <p role="status" className="max-w-6xl mx-auto px-6 mt-4 text-sm text-green-400">
@@ -610,7 +720,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         {/* Current Card */}
         <div>
           <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold text-white">Current Card</h2>
+            <h2 className="heading-display text-lg font-semibold text-white">Current Card</h2>
             {segments.length > 0 && (
               <span data-testid="card-running-time" className="text-sm text-gray-400">
                 Running time {formatClock(runningTime)}
@@ -621,9 +731,12 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             <section aria-label="Previously on" className="mb-3 space-y-2">
               {hype.map(pkg => (
                 <blockquote key={pkg.storyline_id} className="border-l-2 border-amber-500 pl-3 text-sm text-gray-200">
-                  <Link to={`/feuds/${pkg.storyline_id}`} className="block text-xs text-amber-300 hover:underline mb-1">
-                    Previously on {pkg.name}
-                  </Link>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <Link to={`/feuds/${pkg.storyline_id}`} className="text-xs text-amber-300 hover:underline">
+                      Previously on {pkg.name}
+                    </Link>
+                    {pkg.source && <ProvenanceBadge source={pkg.source} />}
+                  </div>
                   {pkg.text}
                 </blockquote>
               ))}
@@ -715,6 +828,21 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         </button>
                       </span>
                     )}
+                    {canEditSegment(seg) && (
+                      <button
+                        type="button"
+                        aria-label={`Edit ${segmentName}`}
+                        onClick={() => startEditSegment(seg)}
+                        disabled={booking || removingId !== null}
+                        className={`ml-3 shrink-0 rounded border px-2 py-1 text-xs disabled:opacity-50 ${
+                          editingSegmentId === seg.id
+                            ? 'border-amber-500 bg-amber-900/40 text-amber-200'
+                            : 'border-gray-700 text-amber-300 hover:bg-gray-800'
+                        }`}
+                      >
+                        Edit
+                      </button>
+                    )}
                     {canRemoveSegment(seg) ? (
                       <button
                         type="button"
@@ -749,9 +877,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         {/* Match Booking Form */}
         {!isClosed && <div>
           <h2 className="text-lg font-semibold text-white mb-3">
-            {matchSlotId ? `Fill Match Slot${matchSlot ? ` #${matchSlot.position}` : ''}` : 'Book a Match'}
+            {editingMatch
+              ? `Edit Match #${editingMatch.position}`
+              : matchSlotId ? `Fill Match Slot${matchSlot ? ` #${matchSlot.position}` : ''}` : 'Book a Match'}
           </h2>
           <div className="bg-panel rounded-lg border border-gray-800 p-4 space-y-4">
+            {editingMatch && <button type="button" onClick={cancelEdit}
+              className="text-sm text-gray-400 hover:text-white">Cancel editing match</button>}
             {matchSlotId && <button type="button" onClick={() => chooseMatchSlot(null)}
               className="text-sm text-gray-400 hover:text-white">Cancel filling match slot</button>}
             {/* Match Type */}
@@ -909,7 +1041,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </div>
 
             {/* Stakes */}
-            {stakesOpen.length > 0 && (
+            {stakesOpen.length > 0 && !editingMatch && (
               <div>
                 <label htmlFor="segment-stakes" className="block text-sm text-gray-400 mb-1">Stakes (optional)</label>
                 <select id="segment-stakes" value={chosenStakes}
@@ -1032,26 +1164,38 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               disabled={!hasRequiredParticipants || booking || removingId !== null || missingChampionship || Boolean(matchSlotId && !matchSlot)}
               className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded font-medium text-sm transition-colors"
             >
-              {booking ? 'Booking...' : `Book Match (${selectedWrestlers.length} wrestlers)`}
+              {booking ? (editingMatch ? 'Saving...' : 'Booking...')
+                : editingMatch ? `Save Match Changes (${selectedWrestlers.length} wrestlers)`
+                : `Book Match (${selectedWrestlers.length} wrestlers)`}
             </button>
 
             {/* Promo Segment Section */}
             <div className="mt-6 pt-4 border-t border-gray-800">
               <button
                 onClick={() => {
+                  if (editingPromoOrAngle) {
+                    cancelEdit();
+                    return;
+                  }
                   setPromoSlotId(null);
                   setPromoMode(!promoMode);
                 }}
                 className="text-sm text-purple-400 hover:text-purple-300"
               >
-                {promoMode ? 'Cancel Promo' : '+ Add Promo Segment'}
+                {editingPromoOrAngle ? 'Cancel Edit' : promoMode ? 'Cancel Promo' : '+ Add Promo Segment'}
               </button>
               {promoMode && (
                 <div className="mt-3 space-y-3">
+                  {editingPromo && <p className="text-sm text-purple-300">
+                    Edit Promo #{editingPromo.position}
+                  </p>}
+                  {editingAngle && <p className="text-sm text-purple-300">
+                    Edit Angle #{editingAngle.position}
+                  </p>}
                   {promoSlotId && <p className="text-sm text-purple-300">
                     {promoSlot ? `Fill Promo Slot #${promoSlot.position}` : 'This promo slot is no longer open.'}
                   </p>}
-                  {!promoSlotId && <div>
+                  {!promoSlotId && !editingPromo && <div>
                     <label htmlFor="segment-kind" className="text-xs text-gray-400 block mb-1">Segment</label>
                     <select id="segment-kind"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
@@ -1061,7 +1205,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setPromoTurn('');
                       }}
                     >
-                      <option value="promo">Promo in the ring</option>
+                      {!editingAngle && <option value="promo">Promo in the ring</option>}
                       <option value="interview">Backstage interview</option>
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
@@ -1157,7 +1301,25 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       try {
                         setBooking(true);
                         setError('');
-                        if (isAngle) {
+                        if (editingPromo) {
+                          await api.updateShowSegment(showId, editingPromo.id, {
+                            wrestler_id: promoWrestler,
+                            target_wrestler_id: promoTarget || null,
+                            turn_wrestler_id: selectedTurn?.wrestlerId ?? null,
+                            turn_alignment: selectedTurn?.alignment ?? null,
+                          });
+                          setEditingSegmentId(null);
+                        } else if (editingAngle) {
+                          await api.updateShowSegment(showId, editingAngle.id, {
+                            angle_kind: segmentKind as AngleKind,
+                            ...(canGroup ? cast : { partners: [], against: [] }),
+                            ...(segmentKind === 'signing' ? { ends: signingEnds } : {}),
+                            wrestler_id: promoWrestler,
+                            target_wrestler_id: promoTarget || null,
+                            surprise,
+                          });
+                          setEditingSegmentId(null);
+                        } else if (isAngle) {
                           if (segmentKind === 'signing') {
                             await api.bookAngle(showId, 'signing', promoWrestler, promoTarget || undefined, surprise, signingEnds);
                           } else if (canGroup && cast.partners.length + cast.against.length > 0) {
@@ -1174,14 +1336,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         } else {
                           await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
                         }
-                        setPromoWrestler('');
-                        setPromoTarget('');
-                        setPromoTurn('');
-                        setGroup({ partners: [], against: [] });
-                        setSurprise(false);
-                        setSegmentKind('promo');
-                        setPromoMode(false);
-                        setPromoSlotId(null);
+                        resetPromoForm();
                         await loadData();
                       } catch (err) {
                         setError(getErrorMessage(err));
@@ -1194,7 +1349,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       || Boolean(promoSlotId && !promoSlot)}
                     className="w-full py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded text-sm"
                   >
-                    {isAngle ? 'Book Segment' : 'Book Promo'}
+                    {editingPromoOrAngle ? 'Save Changes' : isAngle ? 'Book Segment' : 'Book Promo'}
                   </button>
                 </div>
               )}
@@ -1202,6 +1357,6 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           </div>
         </div>}
       </div>
-    </div>
+    </PageShell>
   );
 }

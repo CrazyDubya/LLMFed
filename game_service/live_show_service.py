@@ -33,9 +33,10 @@ from typing import Callable, Dict, Iterable, List, Optional
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
-from game_service import show_simulation_service as sim
+from game_service import show_simulation_service as sim, show_storytelling
 from game_service import team_name_service, trouble_service
 from game_service.show_service import lock_open_show
+from game_service.ticker_query_helpers import get_match_competitors
 from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
@@ -82,7 +83,8 @@ def start(db: Session, world: WorldDB, show: ShowDB) -> dict:
     return view(db, show)
 
 
-def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict:
+def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable, *,
+         release_lock_for_llm: bool = False) -> dict:
     """Run the next segment. After the last one the show's totals are worked out and it's over."""
     _require_open(db, show)
     state = _state(show)
@@ -94,7 +96,10 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
     seg = sim.next_segment(segments, state)
     events: List[str] = []
     if seg is not None:
-        seg_events, title_change = sim.run_segment(db, show, world, segments, seg, state, log_event)
+        seg_events, title_change = sim.run_segment(
+            db, show, world, segments, seg, state, log_event,
+            release_lock_for_llm=release_lock_for_llm,
+        )
         events.extend(seg_events)
         if title_change is not None:
             db.flush()
@@ -106,7 +111,10 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state
-        result = sim.finish_show(db, show, world, segments, state, log_event, [], [])
+        result = sim.finish_show(
+            db, show, world, segments, state, log_event, [], [],
+            release_lock_for_llm=release_lock_for_llm,
+        )
         events.extend(e for e in result.get("events", []) if e not in events)
     db.flush()
     return view(db, show)
@@ -137,14 +145,8 @@ def _next_match(db: Session, show: ShowDB, state: dict):
     return seg, match
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def competitors_by_match(db: Session, match_ids: Iterable[str]) -> dict[str, List[MatchParticipantDB]]:
-    """match id -> ``_competitors``, for a whole card in one query."""
+    """match id -> ``get_match_competitors``, for a whole card in one query."""
     out: dict[str, List[MatchParticipantDB]] = {match_id: [] for match_id in match_ids}
     if out:
         for p in db.query(MatchParticipantDB).filter(
@@ -180,7 +182,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
     seg, match = _next_match(db, show, state)
     if seg.id in audibles:
         raise LiveShowError("You've already called an audible on this match")
-    competitors = _competitors(db, match.id)
+    competitors = get_match_competitors(db, match.id)
     in_match = {p.wrestler_id for p in competitors}
     entry: Dict = {"kind": kind}
 
@@ -210,6 +212,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
         helper = db.get(GameWrestlerDB, wrestler_id)
         signed = db.query(ContractDB.id).filter(
             ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id,
+            ContractDB.status == "active",
         ).first()
         if helper is None or helper.world_id != world.id or not signed:
             raise LiveShowError("The run-in has to come from your own roster")
@@ -302,7 +305,7 @@ def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: st
 
 def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
-        parts = _competitors(db, seg.match_id)
+        parts = get_match_competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
         side_ids: Dict = {}
@@ -345,6 +348,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     moved = {a["segment_id"]: a["summary"] for a in audibles.values() if a.get("segment_id")}
     left = [s for s in segments if s.id not in done]
     pending_promos = state.get("pending_promos", {})
+    fan_mix = show_storytelling.fan_mix_for(db, show) if done else None
     rows = []
     for seg in segments:
         ran = seg.id in done
@@ -363,14 +367,18 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         if seg.match_id:
             row["entrants"] = [{"wrestler_id": p.wrestler_id, "name": names.get(p.wrestler_id, "Unknown")}
                                for p in casts.get(seg.match_id, [])]
-        if ran and seg.match_id:
-            match = db.get(MatchDB, seg.match_id)
-            if match is not None and match.is_completed:
-                row["winner"] = names.get(match.winner_id) if match.winner_id else None
-                row["finish"] = match.finish_description
-                spots = db.query(MatchEventDB).filter(MatchEventDB.match_id == match.id).order_by(
-                    MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3).all()
-                row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
+        match = db.get(MatchDB, seg.match_id) if ran and seg.match_id else None
+        winner_name = None
+        if ran and match is not None and match.is_completed:
+            winner_name = names.get(match.winner_id) if match.winner_id else None
+            row["winner"] = winner_name
+            row["finish"] = match.finish_description
+            spots = db.query(MatchEventDB).filter(MatchEventDB.match_id == match.id).order_by(
+                MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3).all()
+            row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
+        row.update(show_storytelling.segment_storytelling(
+            seg, match, completed=ran, winner_name=winner_name, fan_mix=fan_mix,
+        ))
         rows.append(row)
     if show.is_completed:
         status = "finished"
@@ -380,6 +388,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         status = "live"
     else:
         status = "not_started"
+    story = show_storytelling.show_storytelling(db, show)
     return {
         "show_id": show.id,
         "name": show.name,
@@ -397,6 +406,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         "run_in_fee": RUN_IN_FEE,
         "change_finish_morale": CHANGE_FINISH_MORALE,
         "reactions": list(REACTIONS),
+        **story,
     }
 
 
@@ -404,11 +414,12 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
     """Who on the promotion's roster could run in on the next match: fit, active, and not in it."""
     state = show.live_state or {}
     seg = sim.next_segment(sim.card_segments(db, show), state) if state else None
-    busy = {p.wrestler_id for p in _competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
+    busy = {p.wrestler_id for p in get_match_competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
     rows = db.query(GameWrestlerDB.id, GameWrestlerDB.name).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
         ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id,
+        ContractDB.status == "active",
         GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False),
     ).order_by(GameWrestlerDB.name).all()
     seen, out = set(), []

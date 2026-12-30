@@ -16,7 +16,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core_engine import move_names
-from game_service.show_page_service import _days, _names
+from game_service.ticker_query_helpers import get_wrestler_names
+from game_service.dates import safe_days_between
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB,
     MatchParticipantDB, ShowDB, ShowSegmentDB, StorylineDB, StorylineParticipantDB,
@@ -147,7 +148,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     others = {wid for ids in cast.values() for wid in ids}
     others |= {r.wrestler1_id for r in rel_rows} | {r.wrestler2_id for r in rel_rows}
     others |= {wid for ids in feud_people.values() for wid in ids}
-    names = _names(db, others | {wrestler.id})
+    names = get_wrestler_names(db, others | {wrestler.id})
 
     # Head to head against everyone they've faced.
     h2h: Dict[str, Dict[str, int]] = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
@@ -180,7 +181,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
 
     title_rows = [{
         "championship_id": title.id, "title": title.name, "reign_start": reign.reign_start,
-        "reign_end": reign.reign_end, "days": _days(reign.reign_start, reign.reign_end or today),
+        "reign_end": reign.reign_end, "days": safe_days_between(reign.reign_start, reign.reign_end or today),
         "defenses": reign.defenses or 0, "current": reign.reign_end is None,
     } for reign, title in reigns]
 
@@ -199,7 +200,8 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
         "adopted_home": adopted_town_service.home_for(db, wrestler),
         "second_career": second_career_service.of(db, wrestler),
         "height_cm": wrestler.height_cm, "weight_kg": wrestler.weight_kg, "portrait": wrestler.portrait,
-        "federation": fed.name if fed else None, "is_injured": bool(wrestler.is_injured),
+        "federation": fed.name if fed else None, "federation_id": fed.id if fed else None,
+        "is_injured": bool(wrestler.is_injured),
         "finisher": move_names.finisher_name(wrestler.finisher_name, wrestler.name, wrestler.finisher_type),
         "signatures": [s[0] for s in (wrestler.signature_moves or []) if isinstance(s, (list, tuple)) and s],
         "is_hall_of_famer": bool(wrestler.is_hall_of_famer),
@@ -228,7 +230,8 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
               .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
               .filter(ChampionshipDB.world_id == world_id).all())
-    reign_rows = [(reign, title, _days(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
+    reign_rows = [(reign, title, safe_days_between(reign.reign_start, reign.reign_end or today))
+                  for reign, title in reigns]
     reign_rows = sorted((r for r in reign_rows if r[2] is not None), key=lambda r: -r[2])[:RECORDS]
 
     matches = {}
@@ -244,8 +247,8 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     wins = {wid: results.count("win") for wid, results in by_wrestler.items()}
     top_wins = sorted((wid for wid in wins if wins[wid] > 0), key=lambda wid: -wins[wid])[:RECORDS]
 
-    names = _names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
-                   | {wid for ids in cast.values() for wid in ids})
+    names = get_wrestler_names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
+                               | {wid for ids in cast.values() for wid in ids})
     return {
         "world_id": world_id,
         "longest_reigns": [{

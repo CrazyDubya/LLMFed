@@ -1,8 +1,8 @@
 import type { FederationAudience } from '../../api/client';
+import { formatUsdCurrency } from '../../utils/currency';
 
 const labels = ['Casual', 'Hardcore', 'Family', 'Smark', 'Lapsed'];
 const number = new Intl.NumberFormat();
-const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
 const score = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const signedCount = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' });
 const signedScore = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero', maximumFractionDigits: 1 });
@@ -21,7 +21,7 @@ export default function AudiencePanel({
     <section aria-labelledby="promoter-audience" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 id="promoter-audience" className="text-lg font-semibold text-white">Audience</h2>
+          <h2 id="promoter-audience" className="heading-display text-lg font-semibold text-white">Audience</h2>
           <p className="mt-1 text-sm text-gray-400">Who follows your promotion and how that changes after each show.</p>
         </div>
         {current && (
@@ -32,7 +32,7 @@ export default function AudiencePanel({
             </div>
             <div>
               <dt className="text-gray-400">Lifetime merch sales</dt>
-              <dd className="text-xl font-semibold tabular-nums text-emerald-300">{money.format(current.total_merch_revenue)}</dd>
+              <dd className="text-xl font-semibold tabular-nums text-emerald-300">{formatUsdCurrency(current.total_merch_revenue)}</dd>
             </div>
           </dl>
         )}
@@ -86,7 +86,7 @@ export default function AudiencePanel({
                     <summary className="cursor-pointer px-3 py-2 text-gray-400">
                       <span className="ml-1 font-medium text-white">{name}</span>{' '}
                       <time className="ml-2 text-xs" dateTime={game_date}>{game_date}</time>{' '}
-                      <span className="ml-2 text-xs text-emerald-300">{money.format(impact.merch_revenue)} merch</span>
+                      <span className="ml-2 text-xs text-emerald-300">{formatUsdCurrency(impact.merch_revenue)} merch</span>
                     </summary>
                     <div className="border-t border-gray-800 px-3 py-2">
                       {impact.noticed && (

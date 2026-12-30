@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type BrandsView, type BrandWrestler } from '../api/client';
 import BrandsPanel from './BrandsPanel';
@@ -30,7 +31,7 @@ const split: BrandsView = {
 it('splits the roster into the brands you name', async () => {
   vi.spyOn(api, 'getBrands').mockResolvedValue(unsplit);
   const doSplit = vi.spyOn(api, 'splitBrands').mockResolvedValue(split);
-  render(<BrandsPanel worldId="w" />);
+  renderWithQuery(<BrandsPanel worldId="w" />);
   fireEvent.change(await screen.findByLabelText('Brand 1 show'), { target: { value: 'Monday Mayhem' } });
   fireEvent.change(screen.getByLabelText('Brand 2 day'), { target: { value: '3' } });
   fireEvent.click(screen.getByRole('button', { name: 'Split the roster' }));
@@ -47,7 +48,7 @@ it('protects and swaps wrestlers in draft week', async () => {
   vi.spyOn(api, 'getBrands').mockResolvedValue(week);
   const protect = vi.spyOn(api, 'protectBrandWrestler').mockResolvedValue(week);
   const trade = vi.spyOn(api, 'tradeBrandWrestlers').mockResolvedValue(week);
-  render(<BrandsPanel worldId="w" />);
+  renderWithQuery(<BrandsPanel worldId="w" />);
   expect(await screen.findByRole('status')).toBeTruthy();
   fireEvent.click(screen.getAllByRole('button', { name: 'Protect' })[0]);
   await waitFor(() => expect(protect).toHaveBeenCalledWith('w', 'a', true));
@@ -58,7 +59,7 @@ it('protects and swaps wrestlers in draft week', async () => {
 
 it('says how many wrestlers a split needs', async () => {
   vi.spyOn(api, 'getBrands').mockResolvedValue({ ...unsplit, can_split: false, roster_size: 5 });
-  render(<BrandsPanel worldId="w" />);
+  renderWithQuery(<BrandsPanel worldId="w" />);
   expect(await screen.findByText(/needs at least 8 signed wrestlers. You have 5/)).toBeTruthy();
 });
 
@@ -74,7 +75,7 @@ it('sets a title and a PPV to one brand', async () => {
   vi.spyOn(api, 'getBrands').mockResolvedValue(withTitles);
   const setTitle = vi.spyOn(api, 'setTitleBrand').mockResolvedValue(withTitles);
   const setPpv = vi.spyOn(api, 'setPpvBrand').mockResolvedValue(withTitles);
-  render(<BrandsPanel worldId="w" />);
+  renderWithQuery(<BrandsPanel worldId="w" />);
   const tv = await screen.findByLabelText('Brand for TV Title') as HTMLSelectElement;
   const blue = Array.from(tv.options).find(o => o.value === 'blue')!;
   expect(blue.disabled).toBe(true);
@@ -89,7 +90,7 @@ it('previews the draft in draft week', async () => {
     year: 2026, opened: '2026-04-08', draft_day: '2026-04-15', trades: 0,
     preview: [{ round: 1, pick: 1, brand: 'Raw', wrestler: 'Ace' }, { round: 1, pick: 2, brand: 'Blue', wrestler: 'Bea' }],
   } });
-  render(<BrandsPanel worldId="w" />);
+  renderWithQuery(<BrandsPanel worldId="w" />);
   const preview = await screen.findByTestId('draft-preview');
   expect(preview.textContent).toContain('Round 1, pick 1: Raw takes Ace');
   expect(preview.textContent).toContain('Round 1, pick 2: Blue takes Bea');

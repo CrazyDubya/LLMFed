@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { SectionHeading } from './ui';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type ImportReport, type NewWrestlerRequest, type RosterFile, type WorkshopTitle, type WorkshopView,
   type WorkshopWrestler,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface WorkshopPanelProps {
   federationId: string;
@@ -60,7 +63,7 @@ function CreateForm({ view, onCreate, busy }: {
   const full = rules.creates_left <= 0;
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby="create-heading">
-      <h3 id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</h3>
+      <SectionHeading as="h2" variant="panel" id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</SectionHeading>
       <p className="text-xs text-gray-400">
         They join your roster on a one-year starter deal. You can create {rules.creates_left} more this week.
       </p>
@@ -188,13 +191,20 @@ function WrestlerRow({ wrestler, view, busy, onSave }: {
   );
 }
 
-function TitleRow({ title, view, busy, onSave, onRetire }: {
+function formatWorkshopHolder(title: WorkshopTitle): string {
+  if (!title.holder_name) return ', vacant';
+  const pair = title.holder2_name ? `${title.holder_name} & ${title.holder2_name}` : title.holder_name;
+  return title.holder_team_name ? `, held by ${title.holder_team_name} (${pair})` : `, held by ${pair}`;
+}
+
+function TitleRow({ title, view, busy, onSave, onVacate, onRetire }: {
   title: WorkshopTitle; view: WorkshopView; busy: boolean;
   onSave: (id: string, data: { name: string; division: string; weight_class: string | null }) => Promise<boolean>;
+  onVacate: (id: string) => Promise<void>;
   onRetire: (id: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'retire' | 'vacate' | null>(null);
   const [name, setName] = useState(title.name);
   const [division, setDivision] = useState(title.division ?? 'open');
   const [weight, setWeight] = useState(title.weight_class ?? '');
@@ -207,19 +217,44 @@ function TitleRow({ title, view, busy, onSave, onRetire }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-gray-200">
           {title.name}{' '}
+          {title.is_tag_team && (
+            <span className="mr-1 rounded bg-amber-900/40 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-amber-300">
+              Tag
+            </span>
+          )}
           <span className="text-xs text-gray-500">
-            ({title.division ?? 'open'}, prestige {title.prestige}{title.holder_name ? `, held by ${title.holder_name}` : ', vacant'})
+            ({title.division ?? 'open'}, prestige {title.prestige}{formatWorkshopHolder(title)})
           </span>
         </span>
         <span className="flex gap-2">
           {!editing && <button type="button" className={button} onClick={() => setEditing(true)} aria-label={`Edit ${title.name}`}>Edit</button>}
-          {confirming ? (
+          {title.holder_name && (
+            confirming === 'vacate' ? (
+              <>
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirming(null);
+                    void onVacate(title.id);
+                  }}
+                >
+                  Confirm vacate
+                </button>
+                <button type="button" className={button} onClick={() => setConfirming(null)}>Cancel</button>
+              </>
+            ) : (
+              <button type="button" className={button} onClick={() => setConfirming('vacate')} aria-label={`Vacate ${title.name}`}>Vacate</button>
+            )
+          )}
+          {confirming === 'retire' ? (
             <>
               <button type="button" className={button} disabled={busy} onClick={() => onRetire(title.id)}>Retire for good</button>
-              <button type="button" className={button} onClick={() => setConfirming(false)}>Keep it</button>
+              <button type="button" className={button} onClick={() => setConfirming(null)}>Keep it</button>
             </>
           ) : (
-            <button type="button" className={button} onClick={() => setConfirming(true)} aria-label={`Retire ${title.name}`}>Retire</button>
+            <button type="button" className={button} onClick={() => setConfirming('retire')} aria-label={`Retire ${title.name}`}>Retire</button>
           )}
         </span>
       </div>
@@ -261,34 +296,43 @@ function reportLine(report: ImportReport): string {
 
 /** Create and edit wrestlers and titles, and move the roster between worlds as a JSON file. */
 export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelProps) {
-  const [view, setView] = useState<WorkshopView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDivision, setNewDivision] = useState('open');
+  const [newIsTagTeam, setNewIsTagTeam] = useState(false);
 
-  const load = useCallback((signal?: AbortSignal) => {
-    api.getWorkshop(federationId, signal)
-      .then(data => { if (!signal?.aborted && isView(data)) setView(data); })
-      .catch(e => { if (!signal?.aborted) setError(getErrorMessage(e)); });
-  }, [federationId]);
+  const queryKey = ['workshop', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getWorkshop(federationId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [load, dayKey]);
+  const view = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
+
+  const setView = (next: WorkshopView | ((prev: WorkshopView | null) => WorkshopView | null)) => {
+    queryClient.setQueryData<WorkshopView | null>(queryKey, prev => {
+      const current = prev ?? null;
+      return typeof next === 'function' ? next(current) : next;
+    });
+  };
 
   const run = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
-    setError('');
+    setActionError('');
     setNotice('');
     try {
       await fn();
       return true;
     } catch (e) {
-      setError(getErrorMessage(e));
+      setActionError(getErrorMessage(e));
       return false;
     } finally {
       setBusy(false);
@@ -310,9 +354,10 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
   const addTitle = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      await api.createTitle(federationId, { name: newTitle, division: newDivision });
+      await api.createTitle(federationId, { name: newTitle, division: newDivision, is_tag_team: newIsTagTeam });
       setNewTitle('');
-      load();
+      setNewIsTagTeam(false);
+      await query.refetch();
     });
   };
 
@@ -320,6 +365,14 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
     const result = await api.editTitle(federationId, id, data);
     setView(v => v && ({ ...v, titles: v.titles.map(t => (t.id === id ? result.title : t)) }));
   });
+
+  const vacate = async (id: string) => {
+    await run(async () => {
+      const result = await api.vacateTitle(federationId, id);
+      if (isView(result)) setView(result);
+      setNotice('Title vacated.');
+    });
+  };
 
   const retire = async (id: string) => {
     await run(async () => {
@@ -365,16 +418,16 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="edit-heading">
-        <h3 id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</h3>
+        <SectionHeading as="h2" variant="panel" id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</SectionHeading>
         <ul className="space-y-2">
           {view.wrestlers.map(w => <WrestlerRow key={w.id} wrestler={w} view={view} busy={busy} onSave={saveWrestler} />)}
         </ul>
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="titles-heading">
-        <h3 id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</h3>
+        <SectionHeading as="h2" variant="panel" id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</SectionHeading>
         <ul className="space-y-2">
-          {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onRetire={retire} />)}
+          {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onVacate={vacate} onRetire={retire} />)}
         </ul>
         <form onSubmit={addTitle} className="flex flex-wrap items-end gap-2 pt-2">
           <label className="text-xs text-gray-400 flex-1 min-w-[12rem]">New title
@@ -385,6 +438,15 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
               {rules.title_divisions.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
           </label>
+          <label className="flex items-center gap-1.5 text-xs text-gray-300 py-1.5 px-1">
+            <input
+              type="checkbox"
+              checked={newIsTagTeam}
+              onChange={e => setNewIsTagTeam(e.target.checked)}
+              className="rounded border-gray-700 bg-surface text-amber-500 focus:ring-amber-500"
+            />
+            Tag team title
+          </label>
           <button type="submit" className={primary} disabled={busy || rules.titles >= rules.max_titles || !newTitle.trim()}>
             Create title
           </button>
@@ -392,7 +454,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="file-heading">
-        <h3 id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</h3>
+        <SectionHeading as="h2" variant="panel" id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</SectionHeading>
         <p className="text-xs text-gray-400">
           Save your roster and titles as a file, or add one from another world. Imported wrestlers start fresh, and stats over the budget are scaled down.
         </p>

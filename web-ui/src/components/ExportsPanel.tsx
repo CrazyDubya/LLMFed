@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, type ExportKind } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { saveText } from '../utils/download';
+import { SectionHeading } from './ui';
 
 const FILES: { kind: ExportKind; label: string; about: string; dated: boolean }[] = [
   { kind: 'roster', label: 'Roster', about: 'Signed wrestlers, salary, contract end, titles', dated: false },
@@ -34,7 +35,7 @@ export default function ExportsPanel({ federationId, federationName }: { federat
 
   return (
     <section className="bg-panel rounded-lg p-4" aria-labelledby="exports-heading">
-      <h3 id="exports-heading" className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-2">Spreadsheets</h3>
+      <SectionHeading id="exports-heading" className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-2">Spreadsheets</SectionHeading>
       <p className="mb-3 text-xs text-gray-500">CSV files that open in any spreadsheet. Dates narrow results and shows.</p>
       <div className="mb-3 flex flex-wrap gap-3 text-xs text-gray-400">
         <label className="flex items-center gap-1">From

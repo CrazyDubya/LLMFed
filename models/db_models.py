@@ -6,23 +6,25 @@ federation simulator.
 """
 
 from sqlalchemy import Column, String, Integer, DateTime, JSON, ForeignKey, Text, Index
-from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
-import uuid
+
+from models.ids import new_id
 
 
-def _utc_now():
+def utc_now():
     return datetime.now(timezone.utc)
 
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 
 class AgentDB(Base):
     """SQLAlchemy model for the agents table."""
     __tablename__ = "agents"
 
-    agent_id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    agent_id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, nullable=False, index=True)
     name = Column(String, nullable=False)
     role = Column(String, nullable=False, default="participant")
@@ -32,8 +34,8 @@ class AgentDB(Base):
     current_heat = Column(Integer, default=0)
     momentum = Column(Integer, default=0)
     webhook_url = Column(String, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     # Relationship to federation
     federation = relationship("FederationDB", back_populates="agents")
@@ -43,14 +45,14 @@ class FederationDB(Base):
     """SQLAlchemy model for the federations table."""
     __tablename__ = "federations"
 
-    federation_id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    federation_id = Column(String, primary_key=True, default=new_id)
     name = Column(String, nullable=False, unique=True)
     description = Column(Text, nullable=False)
     tier = Column(String, nullable=False, default="independent")
     owner_user_id = Column(String, nullable=False, index=True)
     webhook_url = Column(String, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     # Relationship to agents
     agents = relationship("AgentDB", back_populates="federation")
@@ -71,7 +73,7 @@ class AgentActionLogDB(Base):
     chosen_action_id = Column(String, nullable=False)
     commentary = Column(Text, nullable=True)
     intensity = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class EngineRequestDB(Base):
@@ -84,8 +86,8 @@ class EngineRequestDB(Base):
     due_tick = Column(Integer, nullable=False)
     context_json = Column(Text, nullable=False)
     status = Column(String, nullable=False, default="pending", index=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class NarrativeLogDB(Base):
@@ -98,7 +100,7 @@ class NarrativeLogDB(Base):
     agent_id = Column(String, nullable=False, index=True)
     role = Column(String, nullable=False)
     description = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         Index("ix_narrative_tick_time", "tick_id", "time_index"),

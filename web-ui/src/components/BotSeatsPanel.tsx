@@ -1,6 +1,8 @@
+import { SectionHeading } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type BotSeatList, type BotSeatToken } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { StatusBanner } from './ui';
 
 interface BotSeatsPanelProps {
   worldId: string;
@@ -80,7 +82,11 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
 
   if (hidden) return null;
   if (!data) {
-    return error ? <div className={panelClass}><p className="text-sm text-red-400">{error}</p></div> : null;
+    return error ? (
+      <div className={panelClass}>
+        <StatusBanner as="p" variant="inline" tone="error" className="text-sm">{error}</StatusBanner>
+      </div>
+    ) : null;
   }
 
   const active = data.bots.filter(b => !b.revoked_at);
@@ -98,7 +104,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
   return (
     <section className={panelClass} aria-labelledby="bot-seats-title">
       <div className="flex items-center justify-between mb-2">
-        <h3 id="bot-seats-title" className="text-sm font-bold text-gray-200">AI promoters</h3>
+        <SectionHeading as="h2" variant="panel" id="bot-seats-title" className="text-sm font-bold text-gray-200">AI promoters</SectionHeading>
         <span className="text-xs text-gray-500">{active.length} of {data.max_bots}</span>
       </div>
       <p className="text-xs text-gray-400 mb-3">
@@ -106,7 +112,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
         own promotion. It can't advance the day, change settings or spend your AI budget unless you allow it.
       </p>
 
-      {error && <p className="text-sm text-red-400 mb-2" role="alert">{error}</p>}
+      {error && <StatusBanner as="p" variant="inline" tone="error" className="text-sm mb-2">{error}</StatusBanner>}
 
       {fresh && (
         <div className="mb-3 rounded border border-amber-800 bg-panel p-3" role="status">

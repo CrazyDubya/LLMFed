@@ -1,11 +1,13 @@
+import { SectionHeading } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type BranchSeedChoice, type BranchSeedMode, type SnapshotMeta, type TapeSize } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
 import TimelineCompareDrawer from './TimelineCompareDrawer';
 import DreamMatchDrawer from './DreamMatchDrawer';
+import { Button, cx, inputClass } from './ui';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -29,6 +31,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [seedMode, setSeedMode] = useState<BranchSeedMode>('replay');
   const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
+  const compareButtonRef = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
   const [dreaming, setDreaming] = useState(false);
   const [tape, setTape] = useState<{ worldId: string | null; size: TapeSize | null }>(
@@ -171,10 +174,11 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Checkpoints</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Checkpoints</SectionHeading>
         <div className="flex items-center gap-2">
           <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
           <button
+            ref={compareButtonRef}
             type="button"
             onClick={() => setComparing(true)}
             className="px-2 py-1 border border-gray-700 hover:border-amber-600 text-gray-300 text-xs rounded transition"
@@ -191,7 +195,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         </div>
       </div>
 
-      {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} />}
+      {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} returnFocusRef={compareButtonRef} />}
       {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
 
       {worldSeed !== null && (
@@ -221,18 +225,20 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           onChange={e => setName(e.target.value)}
           aria-describedby="checkpoint-name-help"
           placeholder="e.g. Before SummerSlam"
-          className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+          className={cx(inputClass, 'text-sm')}
         />
         <p id="checkpoint-name-help" className="text-xs text-gray-500">
           Name a checkpoint (1-100 chars) to reopen later as a what-if branch.
         </p>
-        <button
+        <Button
           type="submit"
+          variant="primary"
+          size="sm"
           disabled={!canSave}
-          className="w-full px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-medium rounded transition"
+          className="w-full"
         >
           {saving ? 'Saving...' : 'Save Checkpoint'}
-        </button>
+        </Button>
       </form>
 
       {checkpoints.length > 0 && (
@@ -281,7 +287,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
                 placeholder="Random"
                 aria-invalid={!parsedSeed.valid}
                 aria-describedby={`branch-seed-help-${worldId}`}
-                className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                className={cx(inputClass, 'text-sm')}
               />
               <p id={`branch-seed-help-${worldId}`} className="text-xs text-gray-500 mt-1">
                 {parsedSeed.valid

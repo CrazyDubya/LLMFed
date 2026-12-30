@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
@@ -112,11 +115,19 @@ it('explains missing legacy audience data without displaying zero fans or sales'
   expect(panel.queryByText('Lifetime merch sales')).toBeNull();
 });
 
+async function waitForAudienceDashboardReady(fetchMock: ReturnType<typeof renderAudience>) {
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith('/game/worlds/audience-world/booker', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/game/federations/audience-fed/intents', expect.any(Object));
+  });
+}
+
 it('keeps the dashboard usable when the audience request fails and retries only that request', async () => {
   const load = vi.fn(() => Response.json(audiencePayload))
     .mockImplementationOnce(() => Response.json({ message: 'Unavailable' }, { status: 503 }));
   const fetchMock = renderAudience(load);
-  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  await waitForAudienceDashboardReady(fetchMock);
   const panel = within(screen.getByRole('region', { name: 'Audience' }));
   const error = within(await panel.findByRole('alert'));
   fetchMock.mockClear();
@@ -137,6 +148,7 @@ it('loads older audience shows on demand and retries a failed page without repla
   const fetchMock = renderAudience(value => value === cursor
     ? older()
     : Response.json({ ...audiencePayload, next_cursor: cursor }));
+  await waitForAudienceDashboardReady(fetchMock);
   const panel = within(await screen.findByRole('region', { name: 'Audience' }));
   const more = await panel.findByRole('button', { name: 'Load older shows' }) as HTMLButtonElement;
   expect(older).not.toHaveBeenCalled();
@@ -208,10 +220,14 @@ it('keeps all roster columns in a horizontally scrollable region', async () => {
 
   const region = screen.getByRole('region', { name: 'Roster' });
   expect(region.classList.contains('overflow-x-auto')).toBe(true);
-  const table = within(region).getByRole('table');
-  expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual([
+  const table = within(region).getByRole('table', { name: 'Roster' });
+  const colHeaders = within(table).getAllByRole('columnheader');
+  expect(colHeaders.map(header => header.textContent)).toEqual([
     'Name', 'Alignment', 'Faction', 'Manager', 'Popularity', 'Condition', 'Status',
   ]);
+  expect(colHeaders.every(header => header.getAttribute('scope') === 'col')).toBe(true);
+  const rowHeader = within(table).getByRole('rowheader', { name: 'Ivy Steele' });
+  expect(rowHeader.getAttribute('scope')).toBe('row');
 });
 
 it.each([
@@ -248,12 +264,10 @@ it('shows the reigning champion and distinguishes vacant titles', async () => {
       '/game/federations/titles-fed/championships': [
         { id: 'world', name: 'World Championship', current_holder_id: 'ivy', prestige: 50, defenses: 3 },
         { id: 'tv', name: 'Television Championship', current_holder_id: null, prestige: 35, defenses: 0 },
-        { id: 'openweight', name: 'Openweight Championship', current_holder_id: 'nova', prestige: 40, defenses: 1 },
+        { id: 'openweight', name: 'Openweight Championship', current_holder_id: 'nova', holder_name: 'Nova Reyes', prestige: 40, defenses: 1 },
         { id: 'national', name: 'National Championship', current_holder_id: 'missing', prestige: 45, defenses: 2 },
       ],
-      '/game/wrestlers/nova': { wrestler: { id: 'nova', name: 'Nova Reyes' } },
     };
-    if (path === '/game/wrestlers/missing') return new Response(null, { status: 404 });
     return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
   }));
   vi.stubGlobal('WebSocket', class { close() {} });
@@ -264,16 +278,18 @@ it('shows the reigning champion and distinguishes vacant titles', async () => {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
 
-  const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
-  expect(title('World Championship').getByText('Ivy Steel')).toBeDefined();
-  expect(title('World Championship').getByText('Prestige: 50 | Defenses: 3')).toBeDefined();
-  expect(title('Television Championship').getByText('Vacant')).toBeDefined();
-  expect(title('Openweight Championship').getByText('Nova Reyes')).toBeDefined();
-  expect(title('National Championship').getByText('Unknown')).toBeDefined();
+  await screen.findByRole("cell", { name: "World Championship" });
+  const row = (name: string) => within(screen.getByRole('cell', { name }).closest('tr')!);
+  expect(row('World Championship').getByText('Ivy Steel')).toBeDefined();
+  expect(row('World Championship').getByText('50')).toBeDefined();
+  expect(row('World Championship').getByText('3')).toBeDefined();
+  expect(row('Television Championship').getByText('Vacant')).toBeDefined();
+  expect(row('Openweight Championship').getByText('Nova Reyes')).toBeDefined();
+  expect(row('National Championship').getByText('Unknown')).toBeDefined();
   expect(screen.getAllByText('Vacant')).toHaveLength(1);
 });
 
-it('loads reign history only when a title disclosure opens', async () => {
+it('loads reign history in the inspection drawer for the selected title', async () => {
   const historyPath = (id: string) => `/game/championships/${id}/history`;
   let tvHistoryFails = true;
   let worldChampion = { current_holder_id: 'nova', defenses: 1 };
@@ -302,7 +318,9 @@ it('loads reign history only when a title disclosure opens', async () => {
   class Socket {
     static current: Socket;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/history-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
@@ -312,13 +330,9 @@ it('loads reign history only when a title disclosure opens', async () => {
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
+  await screen.findByRole('heading', { name: 'World Championship' });
   const historyRequests = () => fetchMock.mock.calls.map(([path]) => path).filter(path => path.endsWith('/history'));
-  expect(historyRequests()).toEqual([]);
 
-  const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
-  const worldToggle = title('World Championship').getByRole('button', { name: 'Show reign history' });
-  fireEvent.click(worldToggle);
-  expect(worldToggle.getAttribute('aria-expanded')).toBe('true');
   const reigns = within(await screen.findByRole('list', { name: 'World Championship reign history' }))
     .getAllByRole('listitem').map(item => item.textContent);
   expect(reigns).toEqual([
@@ -327,22 +341,23 @@ it('loads reign history only when a title disclosure opens', async () => {
   ]);
   expect(historyRequests()).toEqual([historyPath('world')]);
 
-  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Show reign history' }));
-  expect((await title('Television Championship').findByRole('alert')).textContent).toContain('History unavailable');
+  const drawer = () => within(screen.getByRole('complementary', { name: 'Championship inspection drawer' }));
+  fireEvent.click(screen.getByRole('cell', { name: 'Television Championship' }));
+  expect((await drawer().findByRole('alert')).textContent).toContain('History unavailable');
   tvHistoryFails = false;
-  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Retry' }));
-  expect(await title('Television Championship').findByText('No reigns recorded yet.')).toBeDefined();
-  expect(title('Television Championship').queryByRole('alert')).toBeNull();
+  fireEvent.click(drawer().getByRole('button', { name: 'Retry' }));
+  expect(await drawer().findByText('No reigns recorded yet.')).toBeDefined();
+  expect(drawer().queryByRole('alert')).toBeNull();
 
+  fireEvent.click(screen.getByRole('cell', { name: 'World Championship' }));
+  await screen.findByRole('list', { name: 'World Championship reign history' });
   worldChampion = { current_holder_id: 'nova', defenses: 2 };
   await act(async () => Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: 2 }) }));
-  await title('World Championship').findByText('Prestige: 50 | Defenses: 2');
+  const worldRow = () => within(screen.getByRole('cell', { name: 'World Championship' }).closest('tr')!);
+  await worldRow().findByText('2');
   await vi.waitFor(() => expect(historyRequests()).toEqual([
-    historyPath('world'), historyPath('tv'), historyPath('tv'), historyPath('world'),
+    historyPath('world'), historyPath('tv'), historyPath('tv'), historyPath('world'), historyPath('world'),
   ]));
-
-  fireEvent.click(title('World Championship').getByRole('button', { name: 'Hide reign history' }));
-  expect(screen.queryByRole('list', { name: 'World Championship reign history' })).toBeNull();
 });
 
 it('shows a newly booked show with its Build Card action after the dashboard reloads', async () => {
@@ -384,7 +399,7 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   const dashboard = render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
-  expect(screen.getByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: created.name })).toBeNull();
 
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
@@ -395,7 +410,7 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
-  expect(screen.getByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
   const newShow = screen.getByRole('article', { name: created.name });
   expect(within(newShow).getByText('Empty card')).toBeTruthy();
   // Your next show comes first, ahead of the booking form.
@@ -613,8 +628,10 @@ it('shows written world news separately from the Live Feed', async () => {
   let emitLiveEvent: () => void;
   vi.stubGlobal('WebSocket', class {
     onmessage?: (event: { data: string }) => void;
-    constructor() {
-      emitLiveEvent = () => this.onmessage?.({ data: JSON.stringify({ type: 'show_completed', description: liveEvent }) });
+    constructor(url: string) {
+      if (url.includes('/ws/news-world')) {
+        emitLiveEvent = () => this.onmessage?.({ data: JSON.stringify({ type: 'show_completed', description: liveEvent }) });
+      }
     }
     close() {}
   });
@@ -718,8 +735,19 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
   const dashboard = render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Free Agents (1)' }));
 
+  const freeAgentsTable = screen.getByRole('table', { name: 'Free agents' });
+  const freeAgentCols = within(freeAgentsTable).getAllByRole('columnheader');
+  expect(freeAgentCols.map(header => header.textContent)).toEqual([
+    'Name', 'Alignment', 'Popularity', 'Condition', 'Weekly pay', 'Action',
+  ]);
+  expect(freeAgentCols.every(header => header.getAttribute('scope') === 'col')).toBe(true);
+  expect(freeAgentCols[3].className).toContain('sm:table-cell');
+  const novaRowHeader = within(freeAgentsTable).getByRole('rowheader', { name: 'Nova Reyes' });
+  expect(novaRowHeader.getAttribute('scope')).toBe('row');
+
   const boardRegion = () => within(screen.getByRole('region', { name: 'Scouting shortlist' }));
   const star = screen.getByRole('button', { name: 'Star Nova Reyes' }) as HTMLButtonElement;
+  await vi.waitFor(() => expect(star.disabled).toBe(false));
   fireEvent.click(star);
   fireEvent.click(star);
   expect(star.disabled).toBe(true);
@@ -744,21 +772,19 @@ async function renderRefreshDashboard() {
   const routes = [
     federationPath, `${federationPath}/roster`, `${worldPath}/free-agents`,
     `${worldPath}/federations/refresh-fed/audience`,
-    `${federationPath}/scouting-shortlist`,
-    `${federationPath}/shows?limit=20&order=booking`, `${federationPath}/championships`,
-    `${worldPath}/news?limit=20`, worldPath,
+    worldPath,
     `${worldPath}/storylines?federation_id=refresh-fed`,
     `${worldPath}/stables?federation_id=refresh-fed`,
     `${worldPath}/manager-bonds?federation_id=refresh-fed`,
-    `${worldPath}/managers?federation_id=refresh-fed`,
-    `${worldPath}/federations/refresh-fed/talent-offers`,
   ].sort();
   class Socket {
     static current: Socket;
     onopen?: () => void;
     onclose?: () => void;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/refresh-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
@@ -882,9 +908,9 @@ it.each([
   const form = within((await screen.findByRole('button', { name: 'Send offer' }, { timeout: 5000 })).closest('form')!);
   fireEvent.change(form.getByLabelText('Wrestler'), { target: { value: 'ivy' } });
   fireEvent.change(form.getByLabelText('Offer type'), { target: { value: kind } });
-  expect(screen.getByRole('option', { name: label })).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
-  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
+  expect(form.getByRole('option', { name: label })).toBeTruthy();
+  fireEvent.change(form.getByLabelText('Weekly salary'), { target: { value: '2000' } });
+  const send = form.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
   act(() => {
     fireEvent.click(send);
     fireEvent.click(send);
@@ -915,7 +941,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(await screen.findByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 
@@ -996,7 +1022,7 @@ it('reports a failed dissolution separately from a successful day advance', asyn
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
   ));
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(screen.getByRole('button', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));
   const confirmRow = screen.getByRole('group', { name: 'Confirm' });
   expect(confirmRow.textContent).toContain("Dissolve The Wolfpack? This can't be undone.");
@@ -1241,6 +1267,315 @@ it('keeps the shared-world panels on the World screen instead of under every scr
   expect(screen.getByRole('button', { name: 'Next Day' })).toBeTruthy();
 });
 
+it('scopes warroom tick refreshes and avoids fetching unrelated tab slices', async () => {
+  const worldPath = '/game/worlds/scope-world';
+  const fedPath = '/game/federations/scope-fed';
+  class Socket {
+    static current: Socket;
+    onmessage?: (event: { data: string }) => void;
+    constructor(url: string) { if (url.includes('/ws/scope-world')) Socket.current = this; }
+    close() {}
+  }
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'scope-user', username: 'promoter' },
+      [worldPath]: { current_game_date: '2026-01-01', current_tick: 1 },
+      [fedPath]: { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', Socket);
+  Object.entries({ token: 'test-token', worldId: 'scope-world', federationId: 'scope-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fetchMock.mockClear();
+
+  await act(async () => Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: 2, world_id: 'scope-world' }) }));
+  const paths = fetchMock.mock.calls.map(([path]) => String(path));
+  expect(paths.some(p => p.includes('/news'))).toBe(false);
+  expect(paths.some(p => p.includes('/talent-offers'))).toBe(false);
+  expect(paths.some(p => p.includes('/championships'))).toBe(false);
+  expect(paths.some(p => p.includes('/shows'))).toBe(false);
+  expect(paths.some(p => p.includes('/scouting-shortlist'))).toBe(false);
+  expect(paths.some(p => p.includes('/managers'))).toBe(false);
+  expect(paths).toContain(`${worldPath}/storylines?federation_id=scope-fed`);
+});
+
+it('switches to titles with an outside champion and renders holder_name with zero getWrestler calls', async () => {
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'outside-user', username: 'promoter' },
+      '/game/worlds/outside-world': { current_game_date: '2026-01-01', current_tick: 1 },
+      '/game/federations/outside-fed': { name: 'Summit Wrestling' },
+      '/game/federations/outside-fed/roster': [{ id: 'ivy', name: 'Ivy Steel' }],
+      '/game/federations/outside-fed/championships': [
+        { id: 'openweight', name: 'Openweight Championship', current_holder_id: 'outsider-1', holder_name: 'Atlas Vance', prestige: 55, defenses: 2 },
+      ],
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'outside-world', federationId: 'outside-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+
+  fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
+  expect(await screen.findByText('Atlas Vance')).toBeTruthy();
+  const paths = fetchMock.mock.calls.map(([path]) => String(path));
+  expect(paths.some(p => p.startsWith('/game/wrestlers/'))).toBe(false);
+});
+
+it('refreshes only the mutated slice for +Heat on warroom and creating a faction on factions', async () => {
+  const worldPath = '/game/worlds/mut-world';
+  const fedPath = '/game/federations/mut-fed';
+  let heat = 40;
+  let stables: unknown[] = [];
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/storylines/sl-1' && options?.method === 'PATCH') {
+      heat = 50;
+      return Response.json({ id: 'sl-1', heat });
+    }
+    if (path === `${worldPath}/stables` && options?.method === 'POST') {
+      stables = [{ id: 'st-1', name: 'The Wolfpack', alignment: 'heel', heat: 50, prestige: 50, cohesion: 80, members: [] }];
+      return Response.json(stables[0], { status: 201 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'mut-user', username: 'promoter' },
+      [worldPath]: { current_game_date: '2026-01-01', current_tick: 1 },
+      [fedPath]: { name: 'Summit Wrestling' },
+      [`${fedPath}/roster`]: [
+        { id: 'w1', name: 'Ivy Steel', alignment: 'face', popularity: 70, condition: 90, is_injured: false, is_npc: false },
+        { id: 'w2', name: 'Nova Reyes', alignment: 'heel', popularity: 65, condition: 95, is_injured: false, is_npc: false },
+      ],
+      [`${worldPath}/storylines?federation_id=mut-fed`]: [
+        { id: 'sl-1', name: 'Title Clash', storyline_type: 'feud', status: 'active', heat },
+      ],
+      [`${worldPath}/stables?federation_id=mut-fed`]: stables,
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'mut-world', federationId: 'mut-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByText(/Promoter Mode \| 2026-01-01/);
+  await screen.findByText('Title Clash');
+  await act(async () => {});
+  fetchMock.mockClear();
+
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '+Heat' })));
+  expect(fetchMock.mock.calls.map(([p, o]) => `${o?.method ?? 'GET'} ${p}`)).toEqual([
+    'PATCH /game/storylines/sl-1',
+    `GET ${worldPath}/storylines?federation_id=mut-fed`,
+  ]);
+
+  fireEvent.click(screen.getByRole('link', { name: 'Factions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Form Faction' }));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'The Wolfpack' } });
+  fireEvent.change(screen.getByLabelText('Leader'), { target: { value: 'w1' } });
+  fireEvent.click(screen.getByLabelText('Nova Reyes'));
+  fetchMock.mockClear();
+
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create Faction' })));
+  expect(fetchMock.mock.calls.map(([p, o]) => `${o?.method ?? 'GET'} ${p}`)).toEqual([
+    `POST ${worldPath}/stables`,
+    `GET ${worldPath}/stables?federation_id=mut-fed`,
+  ]);
+});
+
+it('issues api.getTurn only once when rendering the world tab', async () => {
+  const worldPath = '/game/worlds/turn-world';
+  const fedPath = '/game/federations/turn-fed';
+  class Socket {
+    static current: Socket;
+    onmessage?: (event: { data: string }) => void;
+    constructor(url: string) { if (url.includes('/ws/turn-world')) Socket.current = this; }
+    close() {}
+  }
+  let currentDate = '2026-01-01';
+  const sharedTurn = {
+    world_id: 'turn-world',
+    shared: true,
+    tick_mode: 'host',
+    current_tick: 1,
+    current_game_date: '2026-01-01',
+    is_host: true,
+    can_advance: true,
+    you_are_ready: false,
+    players: [{ name: 'Summit Wrestling', player_type: 'promoter', is_host: true, ready: false, days: null, is_you: true }],
+  };
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'turn-user', username: 'promoter' },
+      [worldPath]: { current_game_date: currentDate, current_tick: 1 },
+      [fedPath]: { name: 'Summit Wrestling', budget: 50000 },
+      [`${worldPath}/turn`]: { ...sharedTurn, current_game_date: currentDate },
+      [`${worldPath}/invites`]: [{
+        id: 'inv-1', world_id: 'turn-world', code: 'HOST1234', expires_at: '2026-12-16T00:00:00',
+        max_uses: 1, uses: 0, revoked_at: null, created_at: '2026-12-09T00:00:00', state: 'open', role: 'player',
+      }],
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', Socket);
+  Object.entries({ token: 'test-token', worldId: 'turn-world', federationId: 'turn-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/world');
+  render(<App />);
+  expect(await screen.findByText('HOST1234')).toBeTruthy();
+
+  fetchMock.mockClear();
+  currentDate = '2026-01-02';
+  await act(async () => {
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: 2, world_id: 'turn-world' }) });
+  });
+  await screen.findByText(/Promoter Mode \| 2026-01-02/);
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === `${worldPath}/invites`)).toBe(true));
+
+  const turnCalls = fetchMock.mock.calls.filter(([path]) => path === `${worldPath}/turn`);
+  expect(turnCalls).toHaveLength(1);
+});
+
+it('defers 14 WebSocket ticks during a running background advance job and runs one coalesced refresh on completion', async () => {
+  const worldPath = '/game/worlds/bg-world';
+  const fedPath = '/game/federations/bg-fed';
+  class Socket {
+    static current: Socket;
+    onmessage?: (event: { data: string }) => void;
+    constructor(url: string) { if (url.includes('/ws/bg-world')) Socket.current = this; }
+    close() {}
+  }
+  const runningJob = {
+    id: 'job-1', world_id: 'bg-world', started_by: 'bg-user', status: 'running',
+    days_total: 14, days_done: 0, until: 'next_ppv', ppv_name: 'Summer Siege',
+    start_date: '2026-01-01', target_date: '2026-01-15', game_date: '2026-01-01',
+    stop_requested: false, error: null, started_at: 'now', finished_at: null,
+  };
+  let currentDate = '2026-01-01';
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === `${worldPath}/advance` && options?.method === 'POST') {
+      return Response.json(runningJob, { status: 202 });
+    }
+    if (path === `${worldPath}/advance`) return new Response(null, { status: 204 });
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'bg-user', username: 'promoter' },
+      [worldPath]: { current_game_date: currentDate, current_tick: 1 },
+      [fedPath]: { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', Socket);
+  Object.entries({ token: 'test-token', worldId: 'bg-world', federationId: 'bg-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'To next PPV' }));
+  expect(await screen.findByText('Advancing to Summer Siege: day 0 of 14')).toBeTruthy();
+  fetchMock.mockClear();
+
+  for (let day = 1; day <= 14; day++) {
+    await act(async () => {
+      Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: day + 1, world_id: 'bg-world' }) });
+      if (day < 14) {
+        Socket.current.onmessage?.({ data: JSON.stringify({ type: 'advance', job: { ...runningJob, days_done: day } }) });
+      }
+    });
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  currentDate = '2026-01-15';
+  await act(async () => {
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'advance', job: { ...runningJob, days_done: 14, status: 'done' } }) });
+  });
+  await screen.findByText(/Promoter Mode \| 2026-01-15/);
+  const fedCalls = fetchMock.mock.calls.filter(([path]) => path === fedPath);
+  expect(fedCalls).toHaveLength(1);
+});
+
+it('opens the Analytics screen at /promoter/analytics, highlights it in the sidebar, and refreshes when advancing a day', async () => {
+  let currentDate = '2026-06-14';
+  let currentTick = 165;
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'analytics-user', username: 'promoter' });
+    if (path === '/game/federations/analytics-fed') return Response.json({ name: 'Ironclad Pro Wrestling', budget: 482500, prestige: 74 });
+    if (path === '/game/worlds/analytics-world') return Response.json({ id: 'analytics-world', name: 'Ironclad Universe', current_game_date: currentDate, current_tick: currentTick });
+    if (path === '/game/worlds/analytics-world/tick?days=1') {
+      currentDate = '2026-06-15';
+      currentTick = 166;
+      return Response.json({ current_tick: currentTick, current_game_date: currentDate });
+    }
+    if (path === '/game/analytics/world/analytics-world/summary') {
+      return Response.json({
+        world_id: 'analytics-world',
+        name: 'Ironclad Universe',
+        game_date: currentDate,
+        tick: currentTick,
+        federations: 4,
+        wrestlers: 68,
+        active_contracts: 54,
+        shows_completed: 42,
+        total_matches: 218,
+        active_storylines: 9,
+      });
+    }
+    if (path === '/game/analytics/world/analytics-world/federation/analytics-fed') {
+      return Response.json({
+        federation_id: 'analytics-fed',
+        name: 'Ironclad Pro Wrestling',
+        roster_count: 18,
+        balance: 482500,
+        shows_completed: 14,
+        avg_show_rating: 4.12,
+        avg_tv_rating: 3.85,
+        avg_gate_revenue: 42800,
+        total_gate_revenue: 599200,
+      });
+    }
+    if (path.startsWith('/game/analytics/world/analytics-world/match-quality')) {
+      return Response.json({ total_matches: 10, avg_rating: 4.0, min_rating: 3.0, max_rating: 4.5, distribution: { '4.0': 10 } });
+    }
+    if (path.startsWith('/game/analytics/world/analytics-world/leaderboard')) {
+      return Response.json([]);
+    }
+    if (path === '/game/analytics/llm-usage') {
+      return Response.json({ request_count: 5, lifetime_request_count: 5, lifetime_cost_usd: 0.05, hard_limit_usd: 5.0 });
+    }
+    return Response.json(path.endsWith('/audience') ? { current: null, shows: [] } : []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('1024px'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  Object.entries({ token: 'test-token', worldId: 'analytics-world', federationId: 'analytics-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/analytics');
+  render(<App />);
+
+  await screen.findByRole('heading', { name: 'Analytics' });
+  const nav = within(screen.getByRole('navigation', { name: 'Promoter screens' }));
+  expect(nav.getByRole('link', { name: 'Analytics' }).getAttribute('aria-current')).toBe('page');
+  expect(await screen.findByText('2026-06-14 (Tick 165)')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next Day' }));
+  expect(await screen.findByText('2026-06-15 (Tick 166)')).toBeTruthy();
+});
+
 it('scouts a shortlisted free agent and shows the narrower ranges', async () => {
   const board = '/game/federations/scout-fed/scouting-shortlist';
   const report = (level: number, ring: [number, number]) => ({
@@ -1309,4 +1644,65 @@ it('lets two wrestlers shake hands after their feud ends', async () => {
   expect((await screen.findByTestId('storyline-handshake')).textContent)
     .toBe('They shook hands on 2026-01-01. No new feud between them until 2026-03-02.');
   expect(screen.queryByRole('button', { name: 'Shake hands' })).toBeNull();
+});
+
+it('links storylines, wrestlers, and opens DreamMatchDrawer from top-level Shows navigation', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.startsWith('/game/worlds/links-world/storylines')) {
+      return Response.json([
+        {
+          id: 'sl-1',
+          name: 'Blood Feud',
+          storyline_type: 'feud',
+          status: 'active',
+          heat: 80,
+          participants: [{ wrestler_id: 'w-lone', wrestler_name: 'Lone Wolf', role: 'protagonist' }],
+        },
+      ]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'links-user', username: 'promoter' },
+      '/game/federations/links-fed': { name: 'Summit Wrestling', budget: 50000 },
+      '/game/federations/links-fed/roster': [
+        { id: 'w-lone', name: 'Lone Wolf', popularity: 65, alignment: 'face', condition: 95, is_injured: false, is_npc: true },
+      ],
+      '/game/federations/links-fed/scouting-shortlist': [
+        { wrestler_id: 'w-free', wrestler_name: 'Free Star', status: 'free_agent', signed_federation_name: null },
+      ],
+      '/game/worlds/links-world/dream-matches': {
+        formats: [{ key: 'singles', label: 'Singles', size: 2 }],
+        sources: [],
+        history: [],
+      },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'links-world', federationId: 'links-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  // War Room: Storyline Heat Tracker + Unaffiliated Talent links
+  expect((await screen.findByRole('link', { name: 'Blood Feud' })).getAttribute('href')).toBe('/feuds/sl-1');
+  expect(screen.getByRole('link', { name: 'Lone Wolf' }).getAttribute('href')).toBe('/wrestlers/w-lone');
+
+  // Storylines tab: FeudLink + participant WrestlerLink
+  fireEvent.click(screen.getByRole('link', { name: 'Storylines' }));
+  expect((await screen.findByRole('link', { name: 'Blood Feud' })).getAttribute('href')).toBe('/feuds/sl-1');
+  expect(screen.getByRole('link', { name: 'Lone Wolf' }).getAttribute('href')).toBe('/wrestlers/w-lone');
+
+  // Free Agents tab: scouting shortlist WrestlerLink
+  fireEvent.click(screen.getByRole('link', { name: /Free Agents/ }));
+  expect((await screen.findByRole('link', { name: 'Free Star' })).getAttribute('href')).toBe('/wrestlers/w-free');
+
+  // Top-level Shows navigation: Dream Match opens DreamMatchDrawer without scrolling to CheckpointsPanel
+  fireEvent.click(screen.getByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
 });

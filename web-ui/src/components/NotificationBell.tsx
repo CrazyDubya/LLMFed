@@ -1,8 +1,9 @@
+import { useDialogFocus } from "./ui";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { api, type NotificationInbox, type NotificationPrefs, type PushStatus } from '../api/client';
-
-const POLL_MS = 60_000;
+import { useNavigate } from 'react-router';
+import { api, type NotificationInbox, type NotificationItem, type NotificationPrefs, type PushStatus } from '../api/client';
+import { useRealtimeOptional } from '../context/RealtimeContext';
+import { useGame } from '../context/GameContext';
 
 function urlBase64ToBytes(key: string): Uint8Array {
   const padded = (key + '='.repeat((4 - (key.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
@@ -20,10 +21,25 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration ? registration.pushManager.getSubscription() : null;
 }
 
+function relativeTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso.endsWith('Z') || /[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(parsed)) return null;
+  const seconds = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  if (seconds < 60) return 'Just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 /** The bell in the header: alerts from your worlds, what you get alerted about, and browser alerts. */
 export default function NotificationBell() {
   const navigate = useNavigate();
-  const [inbox, setInbox] = useState<NotificationInbox>({ unread: 0, items: [] });
+  const { worldId, setGame } = useGame();
+  const realtime = useRealtimeOptional();
+  const [localInbox, setLocalInbox] = useState<NotificationInbox>({ unread: 0, items: [] });
   const [open, setOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
@@ -31,25 +47,40 @@ export default function NotificationBell() {
   const [browserOn, setBrowserOn] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
+
+  const closePopover = useCallback(() => setOpen(false), []);
+  const { dialogRef, dialogProps, suppressNextFocusRestore } = useDialogFocus({
+    open,
+    onClose: closePopover,
+    modal: false,
+    returnFocusRef: bellRef,
+    closeOnOutsideClick: true,
+    outsideClickContainerRef: panelRef,
+  });
+
+  const inbox = realtime ? realtime.inbox : localInbox;
+  const hasRealtime = realtime !== null;
+  const refreshNotifications = realtime?.refreshNotifications;
+  const registerAlertConsumer = realtime?.registerAlertConsumer;
 
   const load = useCallback(() => {
-    api.getNotifications().then(setInbox).catch(() => undefined);
-  }, []);
+    if (refreshNotifications) {
+      void refreshNotifications();
+      return;
+    }
+    api.getNotifications().then(setLocalInbox).catch(() => undefined);
+  }, [refreshNotifications]);
 
+  // Inside RealtimeProvider, registering as an alert consumer activates /ws/user and its
+  // initial snapshot fetch with zero polling. Standalone renders fall back to a one-shot fetch.
   useEffect(() => {
+    if (registerAlertConsumer) {
+      return registerAlertConsumer();
+    }
+    if (hasRealtime) return;
     load();
-    const timer = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
+  }, [hasRealtime, registerAlertConsumer, load]);
 
   const openSettings = async () => {
     setShowSettings((value) => !value);
@@ -105,20 +136,48 @@ export default function NotificationBell() {
     }
   };
 
-  const openItem = async (id: string, link: string | null) => {
+  const openItem = async ({ id, link, world_id: targetWorldId }: NotificationItem) => {
+    if (link?.startsWith("/")) suppressNextFocusRestore();
     setOpen(false);
+    setMessage(null);
     try {
       await api.markNotificationsRead([id]);
     } catch {
       // The alert still opens.
     }
-    load();
-    if (link && link.startsWith('/')) navigate(link);
+    if (realtime) {
+      const nextItems = inbox.items.map((item) => (item.id === id ? { ...item, read: true } : item));
+      realtime.setInbox({
+        unread: nextItems.filter((item) => !item.read).length,
+        items: nextItems,
+      });
+    } else {
+      load();
+    }
+    if (!link?.startsWith('/')) return;
+    if (targetWorldId && targetWorldId !== worldId) {
+      try {
+        const player = await api.getMyPlayer(targetWorldId);
+        setGame(targetWorldId, player);
+      } catch {
+        setMessage('Could not open the world for this alert.');
+        setOpen(true);
+        return;
+      }
+    }
+    navigate(link);
   };
 
   const markAll = async () => {
     await api.markNotificationsRead().catch(() => undefined);
-    load();
+    if (realtime) {
+      realtime.setInbox({
+        unread: 0,
+        items: inbox.items.map((item) => ({ ...item, read: true })),
+      });
+    } else {
+      load();
+    }
   };
 
   const label = inbox.unread > 0 ? `Alerts, ${inbox.unread} new` : 'Alerts';
@@ -126,24 +185,28 @@ export default function NotificationBell() {
   return (
     <div className="relative" ref={panelRef}>
       <button
+        ref={bellRef}
         type="button"
         aria-label={label}
+        aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="relative rounded p-2 text-gray-400 hover:text-gray-200"
+        className={`relative p-2 border transition-colors ${open
+          ? 'border-amber-600 bg-gray-900 text-amber-300'
+          : 'border-transparent text-gray-400 hover:text-gray-200'}`}
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
           <path d="M13.7 21a2 2 0 0 1-3.4 0" />
         </svg>
         {inbox.unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 min-w-[1.1rem] rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white">
+          <span className="absolute -right-0.5 -top-0.5 min-w-[1.1rem] bg-amber-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white">
             {inbox.unread > 9 ? '9+' : inbox.unread}
           </span>
         )}
       </button>
       {open && (
-        <div role="dialog" aria-label="Alerts" className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded border border-gray-700 bg-panel shadow-lg">
+        <div ref={dialogRef} {...dialogProps} aria-label="Alerts" className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded border border-gray-700 bg-panel shadow-lg">
           <div className="flex items-center justify-between border-b border-gray-800 px-3 py-2">
             <span className="text-sm font-semibold text-gray-200">Alerts</span>
             <div className="flex gap-3 text-xs">
@@ -170,20 +233,30 @@ export default function NotificationBell() {
             </div>
           )}
           {message && <p role="status" className="px-3 py-2 text-xs text-amber-300">{message}</p>}
-          <ul className="max-h-96 overflow-y-auto">
+          <ul className="max-h-96 divide-y divide-gray-800 overflow-y-auto bg-inset">
             {inbox.items.length === 0 && <li className="px-3 py-4 text-sm text-gray-500">Nothing new.</li>}
-            {inbox.items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => openItem(item.id, item.link)}
-                  className={`block w-full px-3 py-2 text-left hover:bg-gray-800 ${item.read ? 'text-gray-500' : 'text-gray-200'}`}
-                >
-                  <span className="block text-sm font-medium">{item.title}</span>
-                  {item.body && <span className="block text-xs text-gray-400">{item.body}</span>}
-                </button>
-              </li>
-            ))}
+            {inbox.items.map((item) => {
+              const ago = relativeTime(item.created_at);
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => openItem(item)}
+                    className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-panel ${item.read ? 'text-gray-500' : 'text-gray-200'}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`mt-1.5 h-2 w-2 shrink-0 ${item.read ? 'bg-gray-700' : 'bg-amber-600'}`}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium">{item.title}</span>
+                      {item.body && <span className="block text-xs text-gray-400">{item.body}</span>}
+                      {ago && <span className="mt-0.5 block text-[11px] text-gray-500">{ago}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

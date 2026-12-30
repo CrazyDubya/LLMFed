@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 // The training receipt, not a loading placeholder (which is also a status).
 const trainingReceipt = () => screen.queryAllByRole('status').find(el => !(el.textContent ?? '').startsWith('Loading'));
@@ -28,12 +31,17 @@ it('refreshes the world date when the live feed reconnects without another tick'
   }));
   const sockets: TestSocket[] = [];
   class TestSocket {
+    url: string;
     onopen: (() => void) | null = null;
     onclose: (() => void) | null = null;
 
-    constructor() { sockets.push(this); }
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
     close() { this.onclose?.(); }
   }
+  const worldSockets = () => sockets.filter(socket => socket.url.includes('/ws/career-world'));
   vi.stubGlobal('WebSocket', TestSocket);
   Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
     .forEach(([key, value]) => localStorage.setItem(key, value));
@@ -43,16 +51,16 @@ it('refreshes the world date when the live feed reconnects without another tick'
   // The dashboard and the checkpoints panel (for the world seed) each load the world once.
   const loads = getWorld.mock.calls.length;
   vi.useFakeTimers();
-  act(() => sockets[0].onopen?.());
+  act(() => worldSockets()[0].onopen?.());
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(getWorld).toHaveBeenCalledTimes(loads);
 
-  act(() => sockets[0].close());
+  act(() => worldSockets()[0].close());
   expect(screen.getByText('OFFLINE')).toBeDefined();
   worldDate = after;
   act(() => vi.advanceTimersByTime(1000));
   expect(getWorld).toHaveBeenCalledTimes(loads);
-  await act(async () => sockets[1].onopen?.());
+  await act(async () => worldSockets()[1].onopen?.());
 
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(screen.getByText(new RegExp(after))).toBeDefined();
@@ -60,7 +68,7 @@ it('refreshes the world date when the live feed reconnects without another tick'
 
 it.each([
   {
-    federation: 'summit-fed', titles: ['World Championship', 'TV Championship'], years: 7, contract: 'Signed',
+    federation: 'summit-fed', titles: ['World Championship', 'TV Championship'], years: 7, contract: 'Active Contract',
     goals: [{ id: 1, goal_type: 'main_event_ppv', progress: 50 }],
   },
   { federation: null, titles: [], years: 0, contract: 'Free Agent', goals: [] },
@@ -70,10 +78,11 @@ it.each([
       '/game/auth/me': { id: 'career-user', username: 'career' },
       '/game/worlds/career-world': { current_game_date: '2026-01-01' },
       '/game/wrestlers/career-wrestler': {
-        wrestler: { name: 'Alex Summit', experience_years: years },
+        wrestler: { name: 'Alex Summit', experience_years: years, popularity: 68, morale: 76 },
         stats: null,
         current_federation: federation,
         current_championships: titles,
+        win_loss: { wins: 14, losses: 6, draws: 1 },
       },
       '/game/wrestlers/career-wrestler/goals': goals,
     };
@@ -86,9 +95,12 @@ it.each([
   render(<App />);
   await screen.findByRole('heading', { name: 'Alex Summit' });
   fireEvent.click(screen.getByRole('tab', { name: /Career/ }));
-  expect(screen.getByText('Contract:').textContent).toBe(`Contract: ${contract}`);
-  expect(screen.getByText('Championships:').textContent).toBe(`Championships: ${titles.length}`);
-  expect(screen.getByText('Years Active').previousElementSibling?.textContent).toBe(String(years));
+  expect(screen.getByRole('heading', { name: 'Career Dossier' })).toBeDefined();
+  expect(screen.getAllByText(contract).length).toBeGreaterThan(0);
+  expect(screen.getByText('14-6-1')).toBeDefined();
+  for (const title of titles) {
+    expect(screen.getByText(title)).toBeDefined();
+  }
   expect(screen.getByRole('heading', { name: 'Career goals' })).toBeDefined();
   if (goals.length) {
     expect(screen.getByText('Main event a PPV')).toBeDefined();
@@ -96,6 +108,61 @@ it.each([
   } else {
     expect(screen.getByText('No active career goals.')).toBeDefined();
   }
+});
+
+it('renders the two-column Career Hub dossier, schedule, and unified Promo Studio without a duplicate lower promo panel', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'career-user', username: 'career' },
+      '/game/worlds/career-world': { current_game_date: '2026-04-12' },
+      '/game/wrestlers/career-wrestler': {
+        wrestler: { name: 'Marcus Vance', popularity: 68, morale: 76 },
+        stats: null,
+        current_federation: 'fed-1',
+        current_championships: ['Ironclad Intercontinental Title'],
+        win_loss: { wins: 14, losses: 6, draws: 1 },
+      },
+      '/game/worlds/career-world/wrestlers/career-wrestler/hub': {
+        wrestler_id: 'career-wrestler',
+        federation: { id: 'fed-1', name: 'Ironclad Pro Wrestling', short_name: 'IPW', prestige: 80 },
+        contract: { id: 'c-1', status: 'active', salary_weekly: 4500, start_date: '2026-01-01', end_date: null, is_exclusive: true },
+        championships: [{ id: 't-1', name: 'Ironclad Intercontinental Title', prestige: 78, defenses: 2 }],
+        win_loss: { wins: 14, losses: 6, draws: 1 },
+        active_storylines: [
+          { id: 'sl-1', name: 'Blood Feud', storyline_type: 'feud', status: 'active', heat: 74, rivals: [{ id: 'g', name: 'Damian Graves' }] },
+        ],
+        upcoming_shows: [
+          { id: 'sh-1', name: 'Friday Night Fury', show_type: 'weekly', game_date: '2026-04-17', is_booked: false, opponents: [] },
+        ],
+        recent_promos: [
+          { id: 1, game_date: '2026-04-09', description: 'Marcus Vance cuts a promo (quality: 82, pop +4)' },
+        ],
+      },
+      '/game/wrestlers/career-wrestler/goals': [],
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/wrestler');
+  const { container } = render(<App />);
+  await screen.findByRole('heading', { name: 'Marcus Vance' });
+
+  // No duplicate standalone Promo battles panel in lower feed when on Stats tab
+  expect(screen.queryByRole('region', { name: 'Promo battles' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Career' }));
+  expect(screen.getByText('Ironclad Pro Wrestling')).toBeDefined();
+  expect(screen.getByText('Ironclad Intercontinental Title')).toBeDefined();
+  expect(screen.getByText('Blood Feud vs Damian Graves')).toBeDefined();
+  expect(screen.getByText('Heat 74/100')).toBeDefined();
+  expect(screen.getByText('Friday Night Fury')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Promo Studio' })).toBeDefined();
+
+  // Responsive two-column desktop grid collapsing below lg
+  const hubGrid = container.querySelector('.grid.grid-cols-1.lg\\:grid-cols-12');
+  expect(hubGrid).not.toBeNull();
 });
 
 it('shows an error when career data cannot be loaded', async () => {
@@ -237,7 +304,9 @@ async function renderRefreshDashboard() {
     onopen?: () => void;
     onclose?: () => void;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/refresh-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
@@ -314,7 +383,7 @@ it('keeps the career overview available and retries only goals if their request 
   fireEvent.click(screen.getByRole('tab', { name: 'Career' }));
   setGoalResponse(() => Response.json({}, { status: 500 }));
   await act(async () => burst(7));
-  expect(screen.getByText('Career Overview')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Career Dossier' })).toBeDefined();
   expect(screen.getByRole('alert').textContent).toBe('Could not load career goals.');
   const fetchMock = vi.mocked(fetch);
   fetchMock.mockClear();
@@ -396,4 +465,30 @@ it('refreshes deferred socket changes if the advance request fails', async () =>
   await act(async () => advance.resolve(Response.json({ message: 'Could not advance' }, { status: 500 })));
   expect(screen.getByText('Could not advance')).toBeDefined();
   expectRefreshes(1);
+});
+
+it('links to wrestler profile, record book, and opens DreamMatchDrawer from the header', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'career-user', username: 'career' },
+      '/game/worlds/career-world': { current_game_date: '2026-01-01' },
+      '/game/wrestlers/career-wrestler': { wrestler: { name: 'Alex Summit', condition: 90 }, stats: null },
+      '/game/worlds/career-world/dream-matches': {
+        formats: [{ key: 'singles', label: 'Singles', size: 2 }],
+        sources: [],
+        history: [],
+      },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/wrestler');
+  render(<App />);
+
+  expect((await screen.findByRole('link', { name: 'Profile' })).getAttribute('href')).toBe('/wrestlers/career-wrestler');
+  expect(screen.getByRole('link', { name: 'Record Book' }).getAttribute('href')).toBe('/records');
+  fireEvent.click(screen.getByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeDefined();
 });

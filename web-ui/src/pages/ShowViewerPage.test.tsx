@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AuthProvider } from '../context/AuthContext';
@@ -69,7 +69,7 @@ it('keeps the loaded card on a transient refresh error but not when the show goe
   expect(screen.getByRole('heading', { name: 'Empty Show' })).toBeDefined();
 
   await refresh();
-  expect((await screen.findByRole('alert')).textContent).toBe('Show not found');
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Show not found'));
   expect(screen.getByRole('link', { name: 'Back to Shows Hub' })).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Empty Show' })).toBeNull();
   expect(screen.queryByText('No segments on this show yet.')).toBeNull();
@@ -370,7 +370,11 @@ it('keeps the completed matchup visible on a 503 and retries its details', async
   renderViewer();
 
   await screen.findByText('Finish of match 2');
-  expect(screen.getByText('Rex Mason vs Kai Storm')).toBeDefined();
+  const rexLink = screen.getByRole('link', { name: 'Rex Mason' });
+  const kaiLink = screen.getByRole('link', { name: 'Kai Storm' });
+  expect(rexLink.getAttribute('href')).toBe('/wrestlers/rex');
+  expect(kaiLink.getAttribute('href')).toBe('/wrestlers/kai');
+  expect(rexLink.closest('p')?.textContent).toBe('Rex Mason vs Kai Storm');
   expect((await screen.findByRole('alert')).textContent).toContain('Could not load match details');
   expect(screen.queryByText('Did not run')).toBeNull();
   expect(screen.queryByText('Awaiting simulation...')).toBeNull();
@@ -547,4 +551,15 @@ it('splits the play-by-play into the parts of the match and sums up its story', 
   expect(screen.getByText('Heat')).toBeDefined();
   expect(screen.getByText('Finish')).toBeDefined();
   expect(screen.getByText('Hit a shine and heat, clean blowoff (+0.41 stars).')).toBeDefined();
+});
+
+it('exposes the top-level error banner via role=alert on a transient refresh error', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
+    .mockResolvedValueOnce(Response.json({ message: 'Temporary outage' }, { status: 503 })));
+  const queryClient = renderViewer('empty-show');
+  await screen.findByRole('heading', { name: 'Empty Show' });
+
+  await act(() => queryClient.invalidateQueries({ queryKey: ['show-card', 'empty-show'] }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Temporary outage');
 });

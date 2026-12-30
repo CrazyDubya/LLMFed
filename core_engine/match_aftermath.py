@@ -173,7 +173,7 @@ def process_match_aftermath(
     _record_history(db, match, winners, losers, game_date)
 
     # 6. Update wrestler relationships / chemistry
-    _update_relationships(db, match, participants, game_date)
+    rels_by_pair = _update_relationships(db, match, participants, game_date)
 
     # 7. Update tag team records
     _update_tag_team_records(db, match, participants)
@@ -187,10 +187,10 @@ def process_match_aftermath(
     _post_match_lifecycle(db, match, participants, game_date)
 
     # 10. Botch consequences — trust degradation, injury, history entries
-    _process_botch_consequences(db, match, game_date)
+    _process_botch_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
 
     # 11. Going-into-business consequences — discipline, locker room heat, trust destruction
-    _process_shoot_consequences(db, match, game_date)
+    _process_shoot_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
 
     # 12. Stakes: loser leaves town, career against career, hair against hair
     from game_service import stakes_service
@@ -222,10 +222,10 @@ def _process_draw(db: Session, match: MatchDB, participants: list, game_date: st
             description=f"Fought to a draw ({rating:.1f} stars)",
             details={"match_id": match.id, "rating": match.match_rating, "finish": match.finish_type},
         ))
-    _update_relationships(db, match, participants, game_date)
+    rels_by_pair = _update_relationships(db, match, participants, game_date)
     _post_match_lifecycle(db, match, participants, game_date)
-    _process_botch_consequences(db, match, game_date)
-    _process_shoot_consequences(db, match, game_date)
+    _process_botch_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
+    _process_shoot_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
     db.flush()
 
 
@@ -248,31 +248,61 @@ def _handle_title_result(db: Session, match: MatchDB,
     if not winner_id:
         return
 
-    winner = _get_wrestler(db, winner_id)
-    winner_name = winner.name if winner else "Unknown"
+    if champ.is_tag_team:
+        ordered_winner_ids = [winner_id]
+        for wp in winners:
+            if wp.wrestler_id and wp.wrestler_id not in ordered_winner_ids:
+                ordered_winner_ids.append(wp.wrestler_id)
+        winner_ids = ordered_winner_ids[:2]
+    else:
+        winner_ids = [winner_id]
 
-    old_holder_id = champ.current_holder_id
+    winner1_id = winner_ids[0]
+    winner2_id = winner_ids[1] if len(winner_ids) > 1 else None
+    winner_objs = [w for wid in winner_ids if (w := _get_wrestler(db, wid)) is not None]
+
+    matched_team = None
+    if champ.is_tag_team and winner1_id and winner2_id:
+        from game_service.tag_team_service import find_active_team_for_pair
+        matched_team = find_active_team_for_pair(db, match.world_id, winner1_id, winner2_id)
+
+    if winner_objs:
+        pair_label = " & ".join(w.name for w in winner_objs)
+        winner_name = f"{matched_team.name} ({pair_label})" if matched_team else pair_label
+        avg_pop = sum(unless_none(w.popularity, 50) for w in winner_objs) / len(winner_objs)
+    else:
+        winner_name = "Unknown"
+        avg_pop = 50
+
+    old_holder_ids = [wid for wid in (champ.current_holder_id, champ.current_holder2_id) if wid]
     active_reign = None
-    if old_holder_id:
+    if old_holder_ids:
         active_reign = db.query(ChampionshipHistoryDB).filter(
             ChampionshipHistoryDB.championship_id == champ.id,
-            ChampionshipHistoryDB.wrestler_id == old_holder_id,
             ChampionshipHistoryDB.reign_end.is_(None),
-        ).first()
+        ).order_by(ChampionshipHistoryDB.id.desc()).first()
 
     from game_service import title_prestige
     is_ppv, is_main = _match_stage(db, match)
     rating = match.match_rating or 0.0
 
-    if old_holder_id == winner_id:
+    is_defense = (
+        (set(old_holder_ids) == set(winner_ids) and bool(old_holder_ids))
+        if champ.is_tag_team
+        else (champ.current_holder_id == winner1_id)
+    )
+
+    if is_defense:
         # Successful title defense
         moved = title_prestige.apply(champ, title_prestige.defense_change(
-            rating, unless_none(winner.popularity, 50) if winner else 50,
+            rating, avg_pop,
             is_ppv=is_ppv, is_main_event=is_main,
         ))
         if moved:
             _note_prestige(match, champ, moved)
         champ.defenses += 1
+        if champ.is_tag_team and matched_team is not None:
+            champ.current_holder_team_id = matched_team.id
         if active_reign:
             active_reign.defenses = champ.defenses
         db.add(GameNarrativeLogDB(
@@ -280,23 +310,28 @@ def _handle_title_result(db: Session, match: MatchDB,
             game_date=game_date, tick=0,
             event_type="title_defense",
             description=f"{winner_name} successfully defends the {champ.name} ({champ.defenses} defenses)",
-            involved_entities=[winner_id, champ.id],
+            involved_entities=winner_ids + [champ.id],
             importance=7,
         ))
     elif belt_is_safe(match):
         # Beaten, but not for the belt.
         how = "count-out" if "count" in match.finish_type else "disqualification"
-        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
-        kept = f"{old_holder.name} keeps" if old_holder else "Nobody wins"
+        old_holders = [w for wid in old_holder_ids if (w := _get_wrestler(db, wid)) is not None]
+        if len(old_holders) > 1:
+            kept = f"{' & '.join(w.name for w in old_holders)} keep"
+        elif old_holders:
+            kept = f"{old_holders[0].name} keeps"
+        else:
+            kept = "Nobody wins"
         match.notes = {**(match.notes or {}), "title_kept": how}
         db.add(GameNarrativeLogDB(
             world_id=match.world_id, game_date=game_date, tick=0, event_type="title_retained",
             description=f"{winner_name} wins by {how}, so {kept} the {champ.name}",
-            involved_entities=[i for i in (winner_id, old_holder_id, champ.id) if i], importance=6,
+            involved_entities=winner_ids + old_holder_ids + [champ.id], importance=6,
         ))
     else:
         # Title change!
-        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
+        old_holders = [w for wid in old_holder_ids if (w := _get_wrestler(db, wid)) is not None]
 
         # End old reign
         if active_reign:
@@ -308,7 +343,7 @@ def _handle_title_result(db: Session, match: MatchDB,
         if active_reign and active_reign.reign_start:
             reign_days = title_prestige.days_between(active_reign.reign_start, game_date)
         moved = title_prestige.apply(champ, title_prestige.change_delta(
-            reign_days, rating, unless_none(winner.popularity, 50) if winner else 50,
+            reign_days, rating, avg_pop,
         ))
         if moved:
             _note_prestige(match, champ, moved)
@@ -316,48 +351,53 @@ def _handle_title_result(db: Session, match: MatchDB,
         # Start new reign
         db.add(ChampionshipHistoryDB(
             championship_id=champ.id,
-            wrestler_id=winner_id,
+            wrestler_id=winner1_id,
+            wrestler2_id=winner2_id,
+            tag_team_id=matched_team.id if matched_team else None,
             reign_start=game_date,
             defenses=0,
             how_won=match.finish_type or "pinfall",
         ))
 
-        champ.current_holder_id = winner_id
+        champ.current_holder_id = winner1_id
+        champ.current_holder2_id = winner2_id
+        champ.current_holder_team_id = matched_team.id if matched_team else None
         champ.current_reign_start = game_date
         champ.defenses = 0
 
-        # Title change popularity/morale bonuses
-        if winner:
-            winner.popularity = min(100, winner.popularity + title_prestige.win_popularity(
-                champ.prestige, TITLE_WIN_POP_BONUS))
-            winner.morale = min(100, winner.morale + TITLE_WIN_MORALE_BONUS)
+        # Title change popularity/morale bonuses for all winning partners
+        pop_bonus = title_prestige.win_popularity(champ.prestige, TITLE_WIN_POP_BONUS)
+        for w in winner_objs:
+            w.popularity = min(100, w.popularity + pop_bonus)
+            w.morale = min(100, w.morale + TITLE_WIN_MORALE_BONUS)
 
-        if old_holder:
-            old_holder.popularity = max(0, old_holder.popularity - TITLE_LOSS_POP_PENALTY)
-            old_holder.morale = max(0, old_holder.morale - TITLE_LOSS_MORALE_PENALTY)
+        for old_h in old_holders:
+            old_h.popularity = max(0, old_h.popularity - TITLE_LOSS_POP_PENALTY)
+            old_h.morale = max(0, old_h.morale - TITLE_LOSS_MORALE_PENALTY)
 
-        # History entries
-        db.add(WrestlerHistoryDB(
-            wrestler_id=winner_id, game_date=game_date,
-            event_type="title_win",
-            description=f"Won the {champ.name}",
-            details={"championship_id": champ.id, "finish": match.finish_type},
-        ))
-        if old_holder_id:
+        # History entries for all winning partners and former holders
+        for wid in winner_ids:
             db.add(WrestlerHistoryDB(
-                wrestler_id=old_holder_id, game_date=game_date,
+                wrestler_id=wid, game_date=game_date,
+                event_type="title_win",
+                description=f"Won the {champ.name}",
+                details={"championship_id": champ.id, "finish": match.finish_type},
+            ))
+        for old_hid in old_holder_ids:
+            db.add(WrestlerHistoryDB(
+                wrestler_id=old_hid, game_date=game_date,
                 event_type="title_loss",
                 description=f"Lost the {champ.name} to {winner_name}",
                 details={"championship_id": champ.id},
             ))
 
-        old_name = old_holder.name if old_holder else "the previous champion"
+        old_name = " & ".join(h.name for h in old_holders) if old_holders else "the previous champion"
         title_change = GameNarrativeLogDB(
             world_id=match.world_id,
             game_date=game_date, tick=0,
             event_type="title_change",
             description=f"NEW CHAMPION! {winner_name} defeats {old_name} for the {champ.name}!",
-            involved_entities=[winner_id, champ.id],
+            involved_entities=winner_ids + [champ.id],
             importance=9,
         )
         db.add(title_change)
@@ -445,22 +485,37 @@ def _record_history(db: Session, match: MatchDB, winners: list, losers: list,
 
 
 def _update_relationships(db: Session, match: MatchDB,
-                          participants: list, game_date: str):
+                          participants: list, game_date: str) -> dict:
     """Update or create relationship records between all match participants."""
     wrestler_ids = [p.wrestler_id for p in participants]
+    if len(wrestler_ids) < 2:
+        return {}
     rating = match.match_rating or DEFAULT_MATCH_RATING
 
     # Pre-fetch wrestler alignment data for rivalry_heat calculations
     wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := _get_wrestler(db, wid))}
 
-    # Feuds running between any two of them right now
-    from game_service.show_reaction_service import feuds_between
-    feuds = feuds_between(db, match.world_id, wrestlers_by_id)
+    # Batch-read existing relationships and live feuds without triggering
+    # autoflushes of pending history/wrestler/relationship rows.
+    with db.no_autoflush:
+        existing_rels = db.query(WrestlerRelationshipDB).filter(
+            WrestlerRelationshipDB.world_id == match.world_id,
+            WrestlerRelationshipDB.wrestler1_id.in_(wrestler_ids),
+            WrestlerRelationshipDB.wrestler2_id.in_(wrestler_ids),
+        ).all()
+        rels_by_pair = {
+            (rel.wrestler1_id, rel.wrestler2_id): rel
+            for rel in existing_rels
+        }
+
+        # Feuds running between any two of them right now
+        from game_service.show_reaction_service import feuds_between
+        feuds = feuds_between(db, match.world_id, wrestlers_by_id)
 
     for i in range(len(wrestler_ids)):
         for j in range(i + 1, len(wrestler_ids)):
             w1, w2 = sorted([wrestler_ids[i], wrestler_ids[j]])
-            rel = _get_relationship(db, match.world_id, w1, w2)
+            rel = rels_by_pair.get((w1, w2))
 
             if rel:
                 rel.matches_together += 1
@@ -478,6 +533,7 @@ def _update_relationships(db: Session, match: MatchDB,
                     rivalry_heat=0,
                 )
                 db.add(rel)
+                rels_by_pair[(w1, w2)] = rel
 
             # --- rivalry_heat update ---
             heat_increase = 0
@@ -501,10 +557,12 @@ def _update_relationships(db: Session, match: MatchDB,
             else:
                 rel.rivalry_heat = max(0, current_heat - HEAT_NATURAL_DECAY)
 
+    return rels_by_pair
+
 
 def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
     """Update tag team win/loss records after any match fought side against side."""
-    if not (match_rules.wins_as_side(match.match_type) or match.match_type == "handicap"):
+    if not match_rules.wins_as_side(match.match_type):
         return
 
     winners = {p.wrestler_id for p in participants if p.is_winner}
@@ -603,16 +661,21 @@ def _check_alignment_turn(db: Session, wrestler: GameWrestlerDB,
     return None
 
 
+def chemistry_bonus_from_relationship(rel: WrestlerRelationshipDB | None) -> float:
+    """Compute chemistry bonus from an already-fetched relationship row."""
+    if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
+        return 0.0
+
+    return min(CHEMISTRY_MAX, rel.chemistry_score * CHEMISTRY_SCALE)
+
+
 def get_chemistry_bonus(db: Session, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
     w1, w2 = sorted([wrestler1_id, wrestler2_id])
     rel = lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
 
-    if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
-        return 0.0
-
-    return min(CHEMISTRY_MAX, rel.chemistry_score * CHEMISTRY_SCALE)
+    return chemistry_bonus_from_relationship(rel)
 
 
 def _post_match_lifecycle(db: Session, match: MatchDB,
@@ -623,12 +686,22 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
             check_match_highlights, grow_specialization, specialist_skill,
         )
 
+        stats_by_id = {}
+        has_specialist_skill = bool(specialist_skill(match.match_type, match.stipulation))
+        if has_specialist_skill and participants:
+            participant_ids = [p.wrestler_id for p in participants]
+            stats_by_id = {
+                s.wrestler_id: s for s in db.query(WrestlerStatsDB).filter(
+                    WrestlerStatsDB.wrestler_id.in_(participant_ids)
+                ).all()
+            }
+
         for p in participants:
             check_match_highlights(db, match, p.wrestler_id, game_date)
 
             # Grow specialization from cage, ladder and hardcore matches
-            if specialist_skill(match.match_type, match.stipulation):
-                stats = lookups.one(db, WrestlerStatsDB, wrestler_id=p.wrestler_id)
+            if has_specialist_skill:
+                stats = stats_by_id.get(p.wrestler_id)
                 if stats:
                     grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
@@ -664,7 +737,9 @@ def compute_win_loss(db: Session, wrestler_id: str) -> dict:
 # Botch consequences
 # ---------------------------------------------------------------------------
 
-def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
+def _process_botch_consequences(
+    db: Session, match: MatchDB, game_date: str, *, rels_by_pair: dict | None = None,
+):
     """Handle the aftermath of botched moves.
 
     Dangerous botches (severity 3):
@@ -698,7 +773,10 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             continue
 
         # --- Trust degradation between these wrestlers ---
-        rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
+        pair_key = tuple(sorted([attacker_id, victim_id]))
+        rel = rels_by_pair.get(pair_key) if rels_by_pair is not None else None
+        if rel is None:
+            rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
         if rel:
             trust_drop = BOTCH_TRUST_DROP_MINOR if severity == 2 else BOTCH_TRUST_DROP_SEVERE
             rel.trust_level = max(0, unless_none(rel.trust_level, 50) - trust_drop)
@@ -773,7 +851,9 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
 # Going-into-business consequences
 # ---------------------------------------------------------------------------
 
-def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
+def _process_shoot_consequences(
+    db: Session, match: MatchDB, game_date: str, *, rels_by_pair: dict | None = None,
+):
     """Handle consequences when a wrestler goes into business for themselves.
 
     This is the nuclear option — a wrestler refused to do the planned job.
@@ -800,7 +880,10 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
         return
 
     # --- Trust DESTROYED between these wrestlers ---
-    rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
+    pair_key = tuple(sorted([shooter_id, victim_id]))
+    rel = rels_by_pair.get(pair_key) if rels_by_pair is not None else None
+    if rel is None:
+        rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
     if rel:
         rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, unless_none(rel.trust_level, 50) - SHOOT_TRUST_DROP))
         rel.rivalry_heat = min(HEAT_MAX, (rel.rivalry_heat or 0) + SHOOT_HEAT_INCREASE)

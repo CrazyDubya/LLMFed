@@ -248,109 +248,152 @@ class MatchSimulator:
 
         return self._simulate_singles(participants)
 
-    def _simulate_singles(self, participants: List[MatchParticipantState]) -> MatchResult:
-        """Run a singles (or non-tag multi-person) match simulation."""
-        # Determine target length
+    def _build_fallback_result(self, participants: List[MatchParticipantState], *, winner_id: Optional[str] = None,
+                               finish_type: str = "time_limit_draw",
+                               finish_description: str = "The match ends in a time limit draw!",
+                               story: Optional[Dict[str, Any]] = None,
+                               elimination_order: Optional[List[str]] = None) -> MatchResult:
+        """Build a fallback MatchResult using the shared rating and heat path."""
+        return MatchResult(
+            winner_id=winner_id, finish_type=finish_type, finish_description=finish_description,
+            match_rating=self._calculate_rating(participants), crowd_heat=self._calculate_heat(),
+            duration_ticks=self.tick, spots=self.spots, story=story,
+            elimination_order=elimination_order if elimination_order is not None else [],
+        )
+
+    def _run_tick_loop(self, participants: List[MatchParticipantState], *, select_pair, fallback,
+                       length_offsets=(0, 0), length_floor: int = 0, extra_brutal: bool = False,
+                       tick_margin: int = 10, interference_mode: str = "none",
+                       interference_can_finish: bool = True,
+                       near_fall_threshold: float = 0.6, near_fall_chance: float = NEAR_FALL_CHANCE,
+                       near_fall_before_finish: bool = False, rng=None,
+                       on_loop_init=None, can_continue=None, on_tick_start=None, pre_spot=None,
+                       post_apply=None, post_spot=None, can_finish=None, on_finish=None,
+                       on_tick_end=None) -> MatchResult:
+        """Canonical tick loop shared by all six match simulation modes."""
+        rng = rng or random
         min_len, max_len = self.MATCH_LENGTH.get(self.card_position, (10, 20))
-        target_length = random.randint(min_len, max_len)
-        if self._brutal():
-            target_length += random.randint(*match_rules.EXTRA_LENGTH)
+        target_length = max(rng.randint(min_len + length_offsets[0], max_len + length_offsets[1]), length_floor)
+        if extra_brutal and self._brutal():
+            target_length += rng.randint(*match_rules.EXTRA_LENGTH)
+        if on_loop_init is not None:
+            on_loop_init(target_length)
 
-        attacker_idx = 0
-        defender_idx = 1
-        if len(participants) == 2:
-            self._story_cast = match_story.sides(participants, self.planned_winner_id)
-            self._story_target = target_length
-
-        while self.tick < target_length + 10:
-            self.tick += 1
-            attacker = participants[attacker_idx]
-            defender = participants[defender_idx]
-
-            spot = self._generate_spot(attacker, defender)
-            self.spots.append(spot)
-            self._apply_spot(spot, attacker, defender)
-
-            if not attacker.finisher_available and attacker.momentum > FINISHER_MOMENTUM_THRESHOLD:
-                attacker.finisher_available = True
-
-            # Manager interference opportunity (second half of match)
-            if self.tick > target_length * 0.5 and not self._interference_happened:
-                interference = self._attempt_interference(attacker, defender)
-                if interference:
-                    self.spots.append(interference)
-                    if interference.is_finish:
-                        # DQ finish
-                        return self._build_result(interference, attacker, defender, participants)
-
-            if self.tick >= target_length - 3:
-                finish_spot = self._attempt_finish(attacker, defender)
-                if finish_spot:
-                    self.spots.append(finish_spot)
-                    return self._build_result(finish_spot, attacker, defender, participants)
-
-            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
+        def _check_near_fall(attacker, defender):
+            if (self.tick > target_length * near_fall_threshold
+                    and rng.random() < referees.scaled(near_fall_chance, self._ref["near_fall"])):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
 
-            if self._should_switch_control(attacker, defender):
-                attacker_idx, defender_idx = defender_idx, attacker_idx
+        def _check_finish(attacker, defender):
+            if (can_finish is None or can_finish()) and self.tick >= target_length - 3:
+                finish_spot = self._attempt_finish(attacker, defender)
+                if finish_spot:
+                    self.spots.append(finish_spot)
+                    result = self._build_result(finish_spot, attacker, defender, participants)
+                    if on_finish is not None:
+                        on_finish(result, finish_spot, attacker, defender)
+                    return result
+            return None
 
-        if self._brutal():
-            # No time limit in an I Quit or Last Man Standing match: whoever is
-            # more worn down finally breaks.
-            winner, loser = sorted(participants[:2], key=lambda p: (p.wrestler_id == self.planned_winner_id, p.health),
-                                   reverse=True)
-            finish_spot = self._rule_finish_spot(winner, loser)
-            self.spots.append(finish_spot)
-            return self._build_result(finish_spot, winner, loser, participants)
-
-        self._tag_story()
-        draw_rating = self._calculate_rating(participants)
-        story = self._read_story(None, "time_limit_draw")
-        if story is not None:
-            draw_rating = round(min(RATING_MAX, max(RATING_MIN, draw_rating + story.rating_change)), 1)
-        return MatchResult(
-            story=story.as_dict() if story is not None else None,
-            winner_id=None,
-            finish_type="time_limit_draw",
-            finish_description="The match ends in a time limit draw!",
-            match_rating=draw_rating,
-            crowd_heat=self._calculate_heat(),
-            duration_ticks=self.tick,
-            spots=self.spots,
-        )
-
-    def _simulate_multi_person(self, participants: List[MatchParticipantState],
-                               eliminations: bool = True) -> MatchResult:
-        """Simulate a multi-person match (triple threat, fatal four way, battle royal).
-
-        Uses elimination logic: when a participant's endurance drops low, they can
-        be eliminated. The last two standing get a proper finishing sequence.
-        """
-        min_len, max_len = self.MATCH_LENGTH.get(self.card_position, (10, 20))
-        # Multi-person matches run a bit longer
-        target_length = random.randint(min_len + 3, max_len + 5)
-
-        active = list(participants)
-        eliminated = []
-
-        while self.tick < target_length + 15 and len(active) >= 2:
+        while self.tick < target_length + tick_margin and (can_continue is None or can_continue()):
             self.tick += 1
+            if on_tick_start is not None and on_tick_start() is False:
+                continue
 
-            # Pick a random attacker/defender pair from active participants
-            attacker = random.choice(active)
-            defender = random.choice([p for p in active if p is not attacker])
+            attacker, defender = select_pair()
+            if pre_spot is not None:
+                pre_result = pre_spot(attacker, defender)
+                if pre_result is False:
+                    continue
+                if pre_result is not None:
+                    attacker, defender = pre_result
 
             spot = self._generate_spot(attacker, defender)
             self.spots.append(spot)
             self._apply_spot(spot, attacker, defender)
-
+            if post_apply is not None and post_apply(attacker, defender) is False:
+                continue
             if not attacker.finisher_available and attacker.momentum > FINISHER_MOMENTUM_THRESHOLD:
                 attacker.finisher_available = True
+            if post_spot is not None and post_spot(attacker, defender, target_length) is False:
+                continue
 
-            # Elimination check: participants with very low endurance can be pinned
+            if interference_mode != "none" and self.tick > target_length * 0.5 and not self._interference_happened:
+                interference = self._attempt_interference(
+                    attacker, defender, booked_only=(interference_mode == "booked"),
+                )
+                if interference:
+                    self.spots.append(interference)
+                    if interference_can_finish and interference.is_finish:
+                        result = self._build_result(interference, attacker, defender, participants)
+                        if on_finish is not None:
+                            on_finish(result, interference, attacker, defender)
+                        return result
+
+            if near_fall_before_finish:
+                _check_near_fall(attacker, defender)
+                if (finished := _check_finish(attacker, defender)) is not None:
+                    return finished
+            else:
+                if (finished := _check_finish(attacker, defender)) is not None:
+                    return finished
+                _check_near_fall(attacker, defender)
+
+            if on_tick_end is not None:
+                on_tick_end(attacker, defender)
+
+        return fallback()
+
+    def _simulate_singles(self, participants: List[MatchParticipantState]) -> MatchResult:
+        """Run a singles (or non-tag multi-person) match simulation."""
+        attacker_idx, defender_idx = 0, 1
+
+        def on_loop_init(target_length):
+            if len(participants) == 2:
+                self._story_cast = match_story.sides(participants, self.planned_winner_id)
+                self._story_target = target_length
+
+        def on_tick_end(attacker, defender):
+            nonlocal attacker_idx, defender_idx
+            if self._should_switch_control(attacker, defender):
+                attacker_idx, defender_idx = defender_idx, attacker_idx
+
+        def fallback():
+            if self._brutal():
+                winner, loser = sorted(
+                    participants[:2], key=lambda p: (p.wrestler_id == self.planned_winner_id, p.health), reverse=True,
+                )
+                finish_spot = self._rule_finish_spot(winner, loser)
+                self.spots.append(finish_spot)
+                return self._build_result(finish_spot, winner, loser, participants)
+            self._tag_story()
+            result = self._build_fallback_result(participants)
+            story = self._read_story(None, "time_limit_draw")
+            if story is not None:
+                result.story = story.as_dict()
+                result.match_rating = round(min(RATING_MAX, max(RATING_MIN, result.match_rating + story.rating_change)), 1)
+            return result
+
+        return self._run_tick_loop(
+            participants, length_offsets=(0, 0), length_floor=0, extra_brutal=True, tick_margin=10,
+            interference_mode="all", near_fall_threshold=0.6, near_fall_chance=NEAR_FALL_CHANCE,
+            near_fall_before_finish=False, on_loop_init=on_loop_init,
+            select_pair=lambda: (participants[attacker_idx], participants[defender_idx]),
+            on_tick_end=on_tick_end, fallback=fallback,
+        )
+
+    def _simulate_multi_person(self, participants: List[MatchParticipantState],
+                               eliminations: bool = True) -> MatchResult:
+        """Simulate a multi-person match (triple threat, fatal four way, battle royal)."""
+        active, eliminated = list(participants), []
+
+        def select_pair():
+            attacker = random.choice(active)
+            return attacker, random.choice([p for p in active if p is not attacker])
+
+        def post_spot(attacker, defender, target_length):
             if eliminations and len(active) > 2 and self.tick > target_length * 0.3:
                 for p in list(active):
                     if p is attacker:
@@ -358,63 +401,39 @@ class MatchSimulator:
                     if p.endurance < ELIMINATION_ENDURANCE_THRESHOLD and random.random() < ELIMINATION_CHANCE:
                         eliminated.append(p)
                         active.remove(p)
-                        elim_spot = MatchSpot(
-                            tick=self.tick,
-                            attacker_id=attacker.wrestler_id,
-                            defender_id=p.wrestler_id,
-                            move_name="Elimination",
-                            move_type="power",
-                            damage=0,
-                            description=f"{p.name} has been eliminated!",
-                            crowd_reaction="pop",
-                        )
-                        self.spots.append(elim_spot)
+                        self.spots.append(MatchSpot(
+                            tick=self.tick, attacker_id=attacker.wrestler_id, defender_id=p.wrestler_id,
+                            move_name="Elimination", move_type="power", damage=0,
+                            description=f"{p.name} has been eliminated!", crowd_reaction="pop",
+                        ))
 
-            if self.tick > target_length * 0.5:
-                run_in = self._attempt_interference(attacker, defender, booked_only=True)
-                if run_in:
-                    self.spots.append(run_in)
+        def on_finish(result, finish_spot, attacker, defender):
+            result.elimination_order = [p.wrestler_id for p in eliminated]
 
-            # Near-falls add drama
-            if self.tick > target_length * 0.5 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, self._ref["near_fall"]):
-                near_fall = self._near_fall(attacker, defender)
-                if near_fall:
-                    self.spots.append(near_fall)
-
-            # When down to 2 (or anyone, in a one-fall match), try for a finish
-            if (len(active) == 2 or not eliminations) and self.tick >= target_length - 3:
-                finish_spot = self._attempt_finish(attacker, defender)
-                if finish_spot:
-                    self.spots.append(finish_spot)
-                    result = self._build_result(finish_spot, attacker, defender, participants)
-                    result.elimination_order = [p.wrestler_id for p in eliminated]
-                    return result
-
-        # Time limit: pick the participant with the highest momentum as winner
-        if len(active) >= 2:
-            winner = max(active, key=lambda p: p.momentum)
-            remaining = [p for p in active if p is not winner]
-            loser = remaining[0] if remaining else active[-1]
-            return MatchResult(
-                winner_id=winner.wrestler_id,
-                finish_type="pinfall",
-                finish_description=f"{winner.name} pins {loser.name} after a grueling multi-person match!",
-                match_rating=self._calculate_rating(participants),
-                crowd_heat=self._calculate_heat(),
-                duration_ticks=self.tick,
-                spots=self.spots,
-                elimination_order=[p.wrestler_id for p in eliminated],
+        def fallback():
+            elim_ids = [p.wrestler_id for p in eliminated]
+            if len(active) >= 2:
+                winner = max(active, key=lambda p: p.momentum)
+                remaining = [p for p in active if p is not winner]
+                loser = remaining[0] if remaining else active[-1]
+                return self._build_fallback_result(
+                    participants, winner_id=winner.wrestler_id, finish_type="pinfall",
+                    finish_description=f"{winner.name} pins {loser.name} after a grueling multi-person match!",
+                    elimination_order=elim_ids,
+                )
+            return self._build_fallback_result(
+                participants, winner_id=active[0].wrestler_id if active else None,
+                finish_type="last_person_standing",
+                finish_description="Last person standing wins!" if active else "No winner — all participants eliminated!",
+                elimination_order=elim_ids,
             )
 
-        return MatchResult(
-            winner_id=active[0].wrestler_id if active else None,
-            finish_type="last_person_standing",
-            finish_description="Last person standing wins!" if active else "No winner — all participants eliminated!",
-            match_rating=self._calculate_rating(participants),
-            crowd_heat=self._calculate_heat(),
-            duration_ticks=self.tick,
-            spots=self.spots,
-            elimination_order=[p.wrestler_id for p in eliminated],
+        return self._run_tick_loop(
+            participants, length_offsets=(3, 5), length_floor=0, tick_margin=15,
+            interference_mode="booked", interference_can_finish=False,
+            near_fall_threshold=0.5, near_fall_chance=MULTI_NEAR_FALL_CHANCE, near_fall_before_finish=True,
+            can_continue=lambda: len(active) >= 2, select_pair=select_pair, post_spot=post_spot,
+            can_finish=lambda: len(active) == 2 or not eliminations, on_finish=on_finish, fallback=fallback,
         )
 
     def _handicap_sides(self, participants: List[MatchParticipantState]):
@@ -433,24 +452,14 @@ class MatchSimulator:
         for p in side:  # everyone on the bigger side counts as one team
             self._teams[p.wrestler_id] = "side"
         self._teams[alone.wrestler_id] = "alone"
-        min_len, max_len = self.MATCH_LENGTH.get(self.card_position, (10, 20))
-        target_length = random.randint(min_len, max_len)
-        legal = 0
-        alone_on_offense = False
+        legal, alone_on_offense = 0, False
 
-        while self.tick < target_length + 10:
-            self.tick += 1
-            partner = side[legal]
-            attacker, defender = (alone, partner) if alone_on_offense else (partner, alone)
-
-            spot = self._generate_spot(attacker, defender)
-            self.spots.append(spot)
-            self._apply_spot(spot, attacker, defender)
-
+        def post_apply(attacker, defender):
+            nonlocal alone_on_offense
             if self.guest and random.random() < match_rules.GUEST_SPOT_CHANCE:
-                self._guest_spot(alone, partner)
+                self._guest_spot(alone, side[legal])
                 alone_on_offense = not self.guest["embarrassed"]
-                continue
+                return False
 
             if not self.guest and not alone_on_offense and len(side) > 1 \
                     and random.random() < match_rules.HANDICAP_DOUBLE_TEAM_CHANCE:
@@ -465,27 +474,9 @@ class MatchSimulator:
                     crowd_reaction="The crowd boos the numbers game!", heat_change=3,
                 ))
 
-            if not attacker.finisher_available and attacker.momentum > FINISHER_MOMENTUM_THRESHOLD:
-                attacker.finisher_available = True
-
-            if self.tick > target_length * 0.5 and not self._interference_happened:
-                interference = self._attempt_interference(attacker, defender)
-                if interference:
-                    self.spots.append(interference)
-                    if interference.is_finish:
-                        return self._build_result(interference, attacker, defender, participants)
-
-            if self.tick >= target_length - 3:
-                finish_spot = self._attempt_finish(attacker, defender)
-                if finish_spot:
-                    self.spots.append(finish_spot)
-                    return self._build_result(finish_spot, attacker, defender, participants)
-
-            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
-                near_fall = self._near_fall(attacker, defender)
-                if near_fall:
-                    self.spots.append(near_fall)
-
+        def on_tick_end(attacker, defender):
+            nonlocal legal, alone_on_offense
+            partner = side[legal]
             if len(side) > 1 and partner.health < alone.health and random.random() < match_rules.HANDICAP_TAG_CHANCE:
                 legal = (legal + 1) % len(side)
                 fresh = side[legal]
@@ -495,19 +486,16 @@ class MatchSimulator:
                     description=f"{partner.name} tags in a fresh {fresh.name}.",
                     crowd_reaction="Here comes a fresh body.", heat_change=1,
                 ))
-
             if self._should_switch_control(attacker, defender):
                 if alone_on_offense or random.random() > match_rules.HANDICAP_HOLD_BONUS:
                     alone_on_offense = not alone_on_offense
 
-        return MatchResult(
-            winner_id=None,
-            finish_type="time_limit_draw",
-            finish_description="The match ends in a time limit draw!",
-            match_rating=self._calculate_rating(participants),
-            crowd_heat=self._calculate_heat(),
-            duration_ticks=self.tick,
-            spots=self.spots,
+        return self._run_tick_loop(
+            participants, length_offsets=(0, 0), length_floor=0, tick_margin=10, interference_mode="all",
+            near_fall_threshold=0.6, near_fall_chance=NEAR_FALL_CHANCE, near_fall_before_finish=False,
+            select_pair=lambda: (alone, side[legal]) if alone_on_offense else (side[legal], alone),
+            post_apply=post_apply, on_tick_end=on_tick_end,
+            fallback=lambda: self._build_fallback_result(participants),
         )
 
     def _guest_spot(self, partner: MatchParticipantState, opponent: MatchParticipantState) -> None:

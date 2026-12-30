@@ -206,14 +206,23 @@ def _alert_wrestler(db: Session, intent: WrestlerIntentDB, decision: str) -> Non
 
 def _top_title_for(db: Session, world_id: str, federation_id: str,
                    wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
+    from game_service import tag_team_service
+    team = tag_team_service.active_team_for(db, world_id, wrestler.id, federation_id)
+    partner_id = tag_team_service.partner_of(team, wrestler.id) if team else None
+    partner = db.get(GameWrestlerDB, partner_id) if partner_id else None
+
     titles = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == world_id,
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active.is_(True),
-        ChampionshipDB.is_tag_team.is_(False),
     ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
     for title in titles:
-        if title.current_holder_id == wrestler.id:
+        if title.is_held_by(wrestler.id):
+            continue
+        if title.is_tag_team:
+            if partner is None or not divisions.fits_title(partner, title):
+                continue
+        if not divisions.fits_title(wrestler, title):
             continue
         if not divisions.fits_title(wrestler, title):
             continue

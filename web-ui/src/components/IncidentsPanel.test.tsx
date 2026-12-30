@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BackstageIncident, FederationIncidents } from '../api/client';
 import IncidentsPanel from './IncidentsPanel';
@@ -36,7 +37,7 @@ function stubFetch(responses: unknown[]) {
 
 it('shows what happened and the ways to handle it', async () => {
   stubFetch([view()]);
-  render(<IncidentsPanel federationId="f1" />);
+  renderWithQuery(<IncidentsPanel federationId="f1" />);
   expect(await screen.findByText('Fight: Ace and Brick')).toBeTruthy();
   expect(screen.getByText('Ace and Brick fought in catering.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Fine $3,200' })).toBeTruthy();
@@ -47,7 +48,7 @@ it('shows what happened and the ways to handle it', async () => {
 
 it('suspends for the weeks picked', async () => {
   const calls = stubFetch([view(), { ...fight, status: 'handled' }, view({ open: [] })]);
-  render(<IncidentsPanel federationId="f1" />);
+  renderWithQuery(<IncidentsPanel federationId="f1" />);
   await screen.findByText('Fight: Ace and Brick');
   fireEvent.change(screen.getByLabelText('Weeks suspended'), { target: { value: '3' } });
   fireEvent.click(screen.getByRole('button', { name: 'Suspend' }));
@@ -59,6 +60,6 @@ it('suspends for the weeks picked', async () => {
 
 it('stays out of the way in a world with incidents off', async () => {
   stubFetch([view({ enabled: false, open: [], recent: [] })]);
-  const { container } = render(<IncidentsPanel federationId="f1" />);
+  const { container } = renderWithQuery(<IncidentsPanel federationId="f1" />);
   await waitFor(() => expect(container.innerHTML).toBe(''));
 });

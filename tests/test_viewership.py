@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
-    WorldDB, GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
+    WorldDB, GameFederationDB, GameWrestlerDB, WrestlerStatsDB, ContractDB,
     MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
     ChampionshipDB, WrestlerRelationshipDB, PromoDB,
 )
@@ -468,6 +468,9 @@ class TestPromoBooking:
         _create_world(db_session)
         fed = _create_fed(db_session)
         w = _create_wrestler(db_session, name="Talker", popularity=70)
+        db_session.add(ContractDB(
+            world_id="world1", federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01",
+        ))
         show = ShowDB(
             world_id="world1", federation_id=fed.id,
             name="Show", show_type="weekly",

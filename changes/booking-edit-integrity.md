@@ -1,0 +1,1 @@
+- Editing a booked match preserves player protections and respects roster eligibility. Editing an angle keeps its cast and signing outcome, and a tag champion sees their title in the Career Hub from either holder slot.

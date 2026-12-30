@@ -1,32 +1,36 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
 import WrestlerLink from '../components/WrestlerLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 /** A title's lineage: every reign, the longest, and who held it most. */
 export default function TitlePage() {
   const { championshipId } = useParams<{ championshipId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const back = backTarget(useGame().playerType, searchParams.get('watch'));
   const { data: title, error, isLoading } = useQuery({
     queryKey: ['title-page', championshipId],
     queryFn: ({ signal }) => api.getTitlePage(championshipId!, signal),
     enabled: !!championshipId,
   });
+  useDocumentTitle(title?.name, 'Championship');
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the title…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the title…</PageShell>;
   if (error || !title) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Title not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-4">
         <Link to={back.to} className="text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         <header>
@@ -62,6 +66,6 @@ export default function TitlePage() {
           </ol>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

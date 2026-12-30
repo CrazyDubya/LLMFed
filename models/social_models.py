@@ -8,18 +8,8 @@ from sqlalchemy import (
     UniqueConstraint, Index,
 )
 from sqlalchemy.orm import relationship, validates
-from datetime import datetime, timezone
-
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +20,7 @@ class ChampionshipDB(Base):
     """A championship title belt."""
     __tablename__ = "championships"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
@@ -42,6 +32,8 @@ class ChampionshipDB(Base):
     brand_id = Column(String, nullable=True, index=True)
     is_tag_team = Column(Boolean, default=False)
     current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
+    current_holder2_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    current_holder_team_id = Column(String, ForeignKey("tag_teams.id"), nullable=True)
     current_reign_start = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
@@ -50,13 +42,20 @@ class ChampionshipDB(Base):
     parent_id = Column(String, nullable=True)
     # Set while a promoter has retired the title (game_service.title_retirement_service); cleared on revival.
     retired_on = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     world = relationship("WorldDB", back_populates="championships")
     federation = relationship("GameFederationDB", back_populates="championships")
     history = relationship("ChampionshipHistoryDB", back_populates="championship",
                            order_by="ChampionshipHistoryDB.reign_start")
+
+    @property
+    def holder_ids(self) -> tuple[str, ...]:
+        return tuple(wid for wid in (self.current_holder_id, self.current_holder2_id) if wid)
+
+    def is_held_by(self, wrestler_id: str | None) -> bool:
+        return bool(wrestler_id and wrestler_id in (self.current_holder_id, self.current_holder2_id))
 
 
 class ChampionshipHistoryDB(Base):
@@ -66,6 +65,8 @@ class ChampionshipHistoryDB(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     championship_id = Column(String, ForeignKey("championships.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    wrestler2_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
+    tag_team_id = Column(String, ForeignKey("tag_teams.id"), nullable=True)
     reign_start = Column(String(10), nullable=False)
     reign_end = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
@@ -73,7 +74,7 @@ class ChampionshipHistoryDB(Base):
     how_lost = Column(String(50), nullable=True)
 
     championship = relationship("ChampionshipDB", back_populates="history")
-    wrestler = relationship("GameWrestlerDB", back_populates="title_reigns")
+    wrestler = relationship("GameWrestlerDB", foreign_keys=[wrestler_id], back_populates="title_reigns")
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +85,7 @@ class BriefcaseDB(Base):
     """A title shot won in a briefcase ladder match, cashed in whenever the holder chooses."""
     __tablename__ = "briefcases"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
@@ -99,8 +100,8 @@ class BriefcaseDB(Base):
     cash_in_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     outcome = Column(String(10), nullable=True)  # won or lost, once cashed
     closed_on = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +112,7 @@ class PostMatchInterviewDB(Base):
     """A short promo cut right after a match: written by the promoter and judged, or by the AI."""
     __tablename__ = "post_match_interviews"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
@@ -129,7 +130,7 @@ class PostMatchInterviewDB(Base):
     intent_id = Column(String, nullable=True)
     outcome = Column(Text, nullable=True)
     game_date = Column(String(10), nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +141,7 @@ class StorylineDB(Base):
     """An active narrative arc in the world."""
     __tablename__ = "storylines"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
     name = Column(String(100), nullable=False)
@@ -153,8 +154,8 @@ class StorylineDB(Base):
     planned_blowoff = Column(Text, nullable=True)  # Planned conclusion
     ai_notes = Column(JSON, default=dict)  # LLM context for continuing the story
     kayfabe_level = Column(Integer, default=100)  # 100=pure fiction, 0=shoot; for worked-shoot storylines
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     world = relationship("WorldDB", back_populates="storylines")
     participants = relationship("StorylineParticipantDB", back_populates="storyline",
@@ -219,7 +220,7 @@ class WrestlerRelationshipDB(Base):
     kayfabe_alignment = Column(String(20), nullable=True)  # allies, rivals, tag_partners, neutral (on-screen)
     real_relationship = Column(String(20), nullable=True)  # friends, enemies, indifferent, romantic (backstage)
     trust_level = Column(Integer, default=50)  # 0-100, real interpersonal trust
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         UniqueConstraint("world_id", "wrestler1_id", "wrestler2_id",
@@ -236,7 +237,7 @@ class TagTeamDB(Base):
     """A tag team partnership between two wrestlers."""
     __tablename__ = "tag_teams"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     wrestler1_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -248,8 +249,8 @@ class TagTeamDB(Base):
     formed_date = Column(String(10), nullable=True)
     dissolved_date = Column(String(10), nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +267,7 @@ class ManagerDB(Base):
     """
     __tablename__ = "managers"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
     name = Column(String(100), nullable=False)
@@ -301,8 +302,8 @@ class ManagerDB(Base):
 
     # Status
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     clients = relationship("ManagerClientDB", back_populates="manager",
                            foreign_keys="ManagerClientDB.manager_id")
@@ -316,7 +317,7 @@ class ManagerClientDB(Base):
     """
     __tablename__ = "manager_clients"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     manager_id = Column(String, ForeignKey("managers.id"), nullable=False, index=True)
     client_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -332,8 +333,8 @@ class ManagerClientDB(Base):
     contract_started = Column(String(10), nullable=True)
     contract_ended = Column(String(10), nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     manager = relationship("ManagerDB", back_populates="clients",
                            foreign_keys=[manager_id])
@@ -358,7 +359,7 @@ class StableDB(Base):
     """
     __tablename__ = "stables"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
@@ -386,8 +387,8 @@ class StableDB(Base):
     formed_date = Column(String(10), nullable=True)
     dissolved_date = Column(String(10), nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     members = relationship("StableMemberDB", back_populates="stable",
                            foreign_keys="StableMemberDB.stable_id")
@@ -411,7 +412,7 @@ class StableMemberDB(Base):
     """
     __tablename__ = "stable_members"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     stable_id = Column(String, ForeignKey("stables.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
 
@@ -422,7 +423,7 @@ class StableMemberDB(Base):
     joined_date = Column(String(10), nullable=True)
     left_date = Column(String(10), nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     stable = relationship("StableDB", back_populates="members",
                           foreign_keys=[stable_id])

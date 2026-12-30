@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type MyStarList } from '../api/client';
 
 function Rows({ title, rows }: { title: string; rows: MyStarList['favorites'] }) {

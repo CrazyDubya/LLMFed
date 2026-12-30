@@ -496,6 +496,11 @@ class TestAnalyticsRoutes:
         federation = GameFederationDB(world_id=world.id, name="Analytics Federation")
         db_session.add(federation)
         db_session.flush()
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=federation.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in (winner, loser)
+        )
+        db_session.flush()
         show = create_show(db_session, world.id, federation.id, "Upcoming Show")
         segment = book_match(
             db_session, show.id, world.id, [winner.id, loser.id], planned_winner_id=loser.id,

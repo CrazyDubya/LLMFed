@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type EraEstate, type EraRunView, type EraRuns } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';

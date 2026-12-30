@@ -160,11 +160,11 @@ def test_an_unseeded_world_keeps_no_tape(db, fake_llm):
 
 
 def test_calls_outside_a_game_day_are_not_taped(db, fake_llm):
-    from game_service.character_agent import _llm_call
+    from game_service.llm_client import llm_call
 
     world = _world(db)
     with llm_policy.world_scope(db, world):
-        text = _llm_call("system", "Say something to the locker room.", "fallback", feature="promo")
+        text = llm_call("system", "Say something to the locker room.", "fallback", feature="promo")
     assert text.startswith("Fake reply")
     assert db.query(LLMTapeDB).count() == 0
 

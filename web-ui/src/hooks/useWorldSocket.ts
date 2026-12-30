@@ -7,21 +7,123 @@
  *  - Callback-based event handling so consumers can react to specific event types
  */
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 
 // Must stay below the server's 60-second heartbeat timeout.
 const HEARTBEAT_INTERVAL_MS = 25_000;
+const MAX_EVENT_LOG_SIZE = 200;
 
 export interface WorldEvent {
   type: string;
   world_id?: string;
   game_date?: string;
   tick?: number;
+  seq?: number;
   events?: string[];
   description?: string;
   auto?: boolean;
   [key: string]: unknown;
+}
+
+export interface WorldEventStore {
+  subscribeEventLog: (listener: () => void) => () => void;
+  getEventLog: () => WorldEvent[];
+  subscribeAdvanceEvent: (listener: () => void) => () => void;
+  getLastAdvanceEvent: () => WorldEvent | null;
+  getLastEvent: () => WorldEvent | null;
+  getWorldId: () => string | null;
+  push: (eventWorldId: string | null, event: WorldEvent) => void;
+  reset: (nextWorldId: string | null) => void;
+}
+
+const EMPTY_EVENTS: WorldEvent[] = [];
+const noopSubscribe = () => () => {};
+const getEmptyEvents = () => EMPTY_EVENTS;
+const getNullEvent = () => null;
+
+export function createWorldEventStore(initialWorldId: string | null): WorldEventStore {
+  let worldId: string | null = initialWorldId;
+  let eventLog: WorldEvent[] = EMPTY_EVENTS;
+  let lastEvent: WorldEvent | null = null;
+  let lastAdvanceEvent: WorldEvent | null = null;
+
+  const eventLogListeners = new Set<() => void>();
+  const advanceListeners = new Set<() => void>();
+
+  const notifyEventLog = () => {
+    for (const listener of eventLogListeners) listener();
+  };
+
+  const notifyAdvance = () => {
+    for (const listener of advanceListeners) listener();
+  };
+
+  return {
+    subscribeEventLog: (listener) => {
+      eventLogListeners.add(listener);
+      return () => {
+        eventLogListeners.delete(listener);
+      };
+    },
+    getEventLog: () => eventLog,
+    subscribeAdvanceEvent: (listener) => {
+      advanceListeners.add(listener);
+      return () => {
+        advanceListeners.delete(listener);
+      };
+    },
+    getLastAdvanceEvent: () => lastAdvanceEvent,
+    getLastEvent: () => lastEvent,
+    getWorldId: () => worldId,
+    push: (eventWorldId, event) => {
+      const prevAdvance = lastAdvanceEvent;
+      if (worldId !== eventWorldId) {
+        worldId = eventWorldId;
+        eventLog = [event];
+        lastEvent = event;
+        lastAdvanceEvent = event.type === 'advance' ? event : null;
+      } else {
+        eventLog = [event, ...eventLog].slice(0, MAX_EVENT_LOG_SIZE);
+        lastEvent = event;
+        if (event.type === 'advance') {
+          lastAdvanceEvent = event;
+        }
+      }
+      notifyEventLog();
+      if (event.type === 'advance' || prevAdvance !== lastAdvanceEvent) {
+        notifyAdvance();
+      }
+    },
+    reset: (nextWorldId) => {
+      const hadEvents = eventLog.length > 0 || lastEvent !== null;
+      const hadAdvance = lastAdvanceEvent !== null;
+      if (worldId === nextWorldId && !hadEvents && !hadAdvance) return;
+      worldId = nextWorldId;
+      eventLog = EMPTY_EVENTS;
+      lastEvent = null;
+      lastAdvanceEvent = null;
+      if (hadEvents) notifyEventLog();
+      if (hadAdvance) notifyAdvance();
+    },
+  };
+}
+
+export function useWorldEventLog(store?: WorldEventStore | null): WorldEvent[] {
+  return useSyncExternalStore(
+    store ? store.subscribeEventLog : noopSubscribe,
+    store ? store.getEventLog : getEmptyEvents,
+    getEmptyEvents,
+  );
+}
+
+export function useLatestAdvanceEvent(store?: WorldEventStore | null): WorldEvent | null {
+  return useSyncExternalStore(
+    store ? store.subscribeAdvanceEvent : noopSubscribe,
+    store ? store.getLastAdvanceEvent : getNullEvent,
+    getNullEvent,
+  );
 }
 
 interface UseWorldSocketOptions {
@@ -38,13 +140,14 @@ interface UseWorldSocketOptions {
 }
 
 export function useWorldSocket(worldId: string | null, options: UseWorldSocketOptions = {}) {
+  const realtime = useRealtimeOptional();
+  const hasRealtime = realtime !== null;
+  const registerWorldTarget = realtime?.registerWorldTarget;
+  const subscribeWorldEvents = realtime?.subscribeWorldEvents;
+  const sendWorldMessage = realtime?.sendWorldMessage;
   const { token } = useAuth();
   const [connected, setConnected] = useState(false);
-  const [socketState, setSocketState] = useState<{
-    worldId: string | null;
-    lastEvent: WorldEvent | null;
-    eventLog: WorldEvent[];
-  }>({ worldId: null, lastEvent: null, eventLog: [] });
+  const [eventStore] = useState<WorldEventStore>(() => createWorldEventStore(worldId));
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const heartbeatCleanup = useRef<(() => void) | undefined>(undefined);
@@ -52,8 +155,27 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
+  useEffect(() => {
+    eventStore.reset(worldId);
+  }, [eventStore, worldId]);
+  // When inside RealtimeProvider, reuse the shared /ws/{worldId} socket.
+  useEffect(() => {
+    if (!registerWorldTarget || !subscribeWorldEvents || !worldId) return;
+    const unregisterTarget = registerWorldTarget(worldId);
+    const unsubscribe = subscribeWorldEvents(worldId, {
+      onMessage: (event) => { eventStore.push(worldId, event); optionsRef.current.onMessage?.(event); },
+      onTick: (event) => optionsRef.current.onTick?.(event),
+      onShowCompleted: (event) => optionsRef.current.onShowCompleted?.(event),
+      onReconnect: () => optionsRef.current.onReconnect?.(),
+    });
+    return () => {
+      unsubscribe();
+      unregisterTarget();
+    };
+  }, [registerWorldTarget, subscribeWorldEvents, worldId, eventStore]);
+
   const connect = useCallback((isReconnect = false) => {
-    if (!worldId || !token) return;
+    if (hasRealtime || !worldId || !token) return;
 
     // Build WebSocket URL relative to current host. Browsers can't set an
     // Authorization header on the handshake, so the token rides in the
@@ -82,12 +204,8 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
     ws.onmessage = (e) => {
       try {
         const data: WorldEvent = JSON.parse(e.data);
-        if (data.type !== 'pong') {
-          setSocketState(prev => ({
-            worldId,
-            lastEvent: data,
-            eventLog: [data, ...(prev.worldId === worldId ? prev.eventLog : [])].slice(0, 200),
-          }));
+        if (data.type !== 'pong' && eventStore.getWorldId() === worldId) {
+          eventStore.push(worldId, data);
         }
 
         // Dispatch to callbacks
@@ -119,9 +237,10 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
       stopHeartbeat();
       ws.close();
     };
-  }, [worldId, token]);
+  }, [worldId, token, eventStore, hasRealtime]);
 
   useEffect(() => {
+    if (hasRealtime) return;
     connect();
     return () => {
       heartbeatCleanup.current?.();
@@ -132,16 +251,38 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
         wsRef.current.close();
       }
     };
-  }, [connect]);
+  }, [hasRealtime, connect]);
 
   const send = useCallback((msg: object) => {
+    if (sendWorldMessage) {
+      sendWorldMessage(msg);
+      return;
+    }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     }
-  }, []);
+  }, [sendWorldMessage]);
 
-  const lastEvent = socketState.worldId === worldId ? socketState.lastEvent : null;
-  const eventLog = socketState.worldId === worldId ? socketState.eventLog : [];
+  if (realtime) {
+    const matches = worldId !== null && realtime.activeWorldId === worldId;
+    return {
+      eventStore,
+      connected: matches && realtime.worldConnected,
+      lastEvent: matches ? realtime.lastEvent : null,
+      eventLog: matches ? realtime.eventLog : [],
+      send,
+    };
+  }
 
-  return { connected, lastEvent, eventLog, send };
+  return {
+    connected,
+    eventStore,
+    send,
+    get lastEvent() {
+      return eventStore.getWorldId() === worldId ? eventStore.getLastEvent() : null;
+    },
+    get eventLog() {
+      return eventStore.getWorldId() === worldId ? eventStore.getEventLog() : EMPTY_EVENTS;
+    },
+  };
 }

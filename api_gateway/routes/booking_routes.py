@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import (
-    can_read_federation, can_read_world, require_host_if_shared, require_world_write_access,
+    can_read_federation, can_read_world, require_host_if_shared, require_world_read_access, require_world_write_access,
 )
 from api_gateway.security import get_current_user, TokenData
 from api_gateway.show_views import show_view
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
-    MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest,
+    MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest, SegmentUpdateRequest,
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
@@ -22,12 +22,16 @@ from models.game_models import (
 )
 from game_service import guest_call_service, llm_policy, lookups, referee_service, revoice_service, star_rating_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
-from game_service import cinematic_service, feud_story, interference_service, kickoff_service, stakes_service, unification_service
+from game_service import (
+    cinematic_service, interference_service, kickoff_service, show_storytelling, stakes_service,
+    unification_service,
+)
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, book_angle_segment as svc_book_angle_segment, get_show_card, get_card_promo_people,
     remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
+    update_segment as svc_update_segment,
 )
 
 logger = logging.getLogger(__name__)
@@ -231,6 +235,14 @@ def _serialize_segments(
             response.promo_speaker = PromoWrestlerSummary.model_validate(speaker)
             if target:
                 response.promo_target = PromoWrestlerSummary.model_validate(target)
+        if segment.match is not None:
+            response.match_type = segment.match.match_type
+            response.stipulation = segment.match.stipulation
+            response.is_title_match = bool(segment.match.is_title_match)
+            response.championship_id = segment.match.championship_id
+            if can_book or segment.match.is_completed:
+                response.planned_finish = segment.match.finish_type
+                response.planned_winner_id = segment.match.winner_id
         if segment.angle:
             _fill_angle_cast(db, segment, response, can_book=can_book)
         responses.append(response)
@@ -248,6 +260,10 @@ def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentR
         response.surprise_type = surprise.get("type")
         response.surprise_leaked = bool(surprise.get("leaked_by"))
         response.surprise_pop = surprise.get("pop")
+    if can_book:
+        response.partners = angle.get("partners") or []
+        response.against = angle.get("against") or []
+        response.ends = angle.get("ends")
     for key, field in (("wrestler_id", "promo_speaker"), ("target_wrestler_id", "promo_target")):
         wrestler = db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
         if wrestler is not None:
@@ -262,17 +278,19 @@ def api_get_show_card(
 ):
     """Get the full card for a show."""
     show = _get_show_or_404(db, show_id)
+    require_world_read_access(db, current_user, show.world_id, allow_spectator=True)
 
     segments = get_show_card(db, show_id)
-    impact = show.audience_impact or {}
-    house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
+    story = show_storytelling.show_storytelling(db, show)
     show_money = can_read_federation(db, current_user, show.world_id, show.federation_id)
+    show_resp = show_view(show, show_money)
+    show_resp.quarter_hours = story["quarter_hours"]
     return ShowCardResponse(
-        show=show_view(show, show_money),
+        show=show_resp,
         segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
         joint=_joint_info(db, show),
-        house_report=house_report,
-        hype=feud_story.packages_for(db, show) if show.show_type == "ppv" else [],
+        house_report=story["house_report"],
+        hype=story["hype"],
         **_brand_fields(db, show),
     )
 
@@ -317,6 +335,43 @@ def api_reorder_card(
         segments=_serialize_segments(db, show, segments),
         joint=_joint_info(db, show),
     )
+
+
+@router.patch("/shows/{show_id}/segments/{segment_id}", response_model=ShowSegmentResponse)
+def api_update_segment(
+    show_id: str,
+    segment_id: str,
+    data: SegmentUpdateRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Update an uncompleted match, promo, or angle segment in place."""
+    show = _get_show_or_404(db, show_id)
+    side = _booking_side(db, current_user.user_id, show)
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    if segment is not None and promoter_deal_service.joint_deal(db, show.id) is not None:
+        booked_by = segment.booked_by_federation_id or show.federation_id
+        if booked_by != side:
+            raise HTTPException(status_code=403, detail="That segment is on the other promoter's half of the card.")
+    elif side != show.federation_id:
+        raise HTTPException(status_code=403, detail="You do not control this federation")
+
+    try:
+        updated = svc_update_segment(
+            db, show_id, segment_id,
+            data.model_dump(include=data.model_fields_set),
+            fields_set=data.model_fields_set,
+            title_federation_id=side,
+        )
+    except ValueError as e:
+        db.rollback()
+        _handle_value_error(e)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Segment not found on this show")
+
+    db.commit()
+    loaded = next((s for s in get_show_card(db, show_id) if s.id == segment_id), updated)
+    return _serialize_segments(db, show, [loaded], can_book=True)[0]
 
 
 @router.delete("/shows/{show_id}/segments/{segment_id}", status_code=204)
@@ -383,6 +438,7 @@ def api_book_match(
             ),
             slot_id=data.slot_id,
             title_federation_id=side,
+            booked_by_federation_id=side,
         )
         if data.stakes:
             stakes_service.attach(db, db.get(MatchDB, seg.match_id), data.stakes)
@@ -401,7 +457,7 @@ def api_book_match(
             seg.booked_by_federation_id = side
         db.commit()
         db.refresh(seg)
-        return ShowSegmentResponse.model_validate(seg)
+        return _serialize_segments(db, show, [seg])[0]
     except ValueError as e:
         _handle_value_error(e)
 
@@ -521,6 +577,7 @@ def api_get_match(
 ):
     """Get match result details. Before the match runs, only its bookers see the planned finish."""
     match = _get_match_or_404(db, match_id)
+    require_world_read_access(db, current_user, match.world_id, allow_spectator=True)
     result = MatchResultResponse.model_validate(match)
     if not match.is_completed:
         show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
@@ -574,6 +631,7 @@ def api_get_play_by_play(
     so viewing a match never spends a world's budget).
     """
     match = _get_match_or_404(db, match_id)
+    require_world_read_access(db, current_user, match.world_id, allow_spectator=True)
     if not match.is_completed:
         raise HTTPException(status_code=400, detail="Match not yet completed")
 
@@ -591,6 +649,7 @@ def api_get_play_by_play(
     if highlights_only:
         log = [entry for entry in log if entry.get("highlight_tier", 1) >= 2]
 
+    match_story = show_storytelling.match_storytelling(match, completed=bool(match.is_completed))
     return {
         "match_id": match.id,
         "winner_id": match.winner_id,
@@ -601,8 +660,8 @@ def api_get_play_by_play(
         "duration_minutes": match.duration_minutes,
         "spots": log,
         "commentary": guest_call_service.without_accounts(commentary),
-        "story": (match.notes or {}).get("story"),
-        "order": (match.notes or {}).get("order"),
+        "story": match_story.get("story"),
+        "order": match_story.get("order"),
         "highlights_kept": bool((match.notes or {}).get("highlights_only")),
     }
 

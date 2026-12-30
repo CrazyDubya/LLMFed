@@ -1,12 +1,17 @@
+import { SectionHeading } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import { getErrorMessage } from '../utils/errors';
+import { Button } from './ui';
 
 interface MultiplayerPanelProps {
   worldId: string;
   /** Changes when the day moves on, so the ready marks are read again. */
   dayKey?: string | null;
+  /** Shared turn status from the parent page; skips duplicate GET /turn when provided. */
+  turn?: TurnStatus | null;
   /** Told each time the turn status is read, so the page can hide controls the player can't use. */
   onTurnChange?: (turn: TurnStatus) => void;
 }
@@ -46,8 +51,10 @@ const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50';
 
 /** Who advances the day in a shared world, who is ready, and (for the host) the world's invites. */
-export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: MultiplayerPanelProps) {
-  const [turn, setTurn] = useState<TurnStatus | null>(null);
+export default function MultiplayerPanel({ worldId, dayKey, turn: turnProp, onTurnChange }: MultiplayerPanelProps) {
+  const realtime = useRealtimeOptional();
+  const hasTurnProp = turnProp !== undefined;
+  const [localTurn, setLocalTurn] = useState<TurnStatus | null>(turnProp ?? null);
   const [invites, setInvites] = useState<WorldInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -58,20 +65,57 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   const inFlight = useRef(false);
   const onTurnChangeRef = useRef(onTurnChange);
 
+  const syncNonce = realtime?.syncNonceByWorld[worldId] ?? 0;
+  const setTurnForWorld = realtime?.setTurnForWorld;
+  const registerWorldTarget = realtime?.registerWorldTarget;
+  const turn = realtime?.turnByWorld[worldId] ?? localTurn;
+
+  useEffect(() => {
+    if (!registerWorldTarget) return;
+    return registerWorldTarget(worldId);
+  }, [registerWorldTarget, worldId]);
+
+  const applyTurn = useCallback((next: TurnStatus) => {
+    setLocalTurn(next);
+    setTurnForWorld?.(worldId, next);
+  }, [worldId, setTurnForWorld]);
+
   useEffect(() => {
     onTurnChangeRef.current = onTurnChange;
   }, [onTurnChange]);
 
   useEffect(() => {
-    if (turn && typeof turn.shared === 'boolean') onTurnChangeRef.current?.(turn);
-  }, [turn]);
+    if (hasTurnProp) {
+      setLocalTurn(turnProp ?? null);
+      setError(null);
+    }
+  }, [hasTurnProp, turnProp]);
+
+  const updateTurn = useCallback((next: TurnStatus) => {
+    applyTurn(next);
+    if (next && typeof next.shared === 'boolean') onTurnChangeRef.current?.(next);
+  }, [applyTurn]);
+
+  const sharedHost = Boolean(turnProp?.shared && turnProp.is_host);
 
   useEffect(() => {
     const controller = new AbortController();
+    if (hasTurnProp) {
+      if (sharedHost) {
+        api.listInvites(worldId, controller.signal)
+          .then(list => {
+            if (!controller.signal.aborted) setInvites(Array.isArray(list) ? list : []);
+          })
+          .catch(err => {
+            if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
+          });
+      }
+      return () => controller.abort();
+    }
     api.getTurn(worldId, controller.signal)
       .then(next => {
         if (controller.signal.aborted) return;
-        setTurn(next);
+        updateTurn(next);
         setError(null);
         if (next?.shared && next.is_host) {
           return api.listInvites(worldId, controller.signal).then(list => {
@@ -83,7 +127,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
         if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
       });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, hasTurnProp, sharedHost, updateTurn, syncNonce]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -104,7 +148,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   if (error && !turn) {
     return (
       <div className={panelClass}>
-        <h3 className="text-sm font-semibold text-gray-300 mb-2">Shared World</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300 mb-2">Shared World</SectionHeading>
         <p role="alert" className="text-xs text-red-400">{error}</p>
       </div>
     );
@@ -116,20 +160,20 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
 
   const markReady = () => run('ready', async () => {
     const result = await api.markReady(worldId, days);
-    setTurn(result.turn);
+    updateTurn(result.turn);
     setNote(result.advanced ? 'Everyone was ready, so the day moved on.' : 'You are ready.');
   });
   const unmarkReady = () => run('unready', async () => {
-    setTurn(await api.unmarkReady(worldId));
+    updateTurn(await api.unmarkReady(worldId));
   });
   const setMode = (mode: TickMode) => run(`mode-${mode}`, async () => {
-    setTurn(await api.setTickMode(worldId, mode));
+    updateTurn(await api.setTickMode(worldId, mode));
   });
   const clock = turn.league_clock ?? null;
   const paceKey = clock ? `${clock.every_hours}-${clock.days}` : '24-7';
   const setClock = (on: boolean, key: string = paceKey) => run('clock', async () => {
     const pace = CLOCK_PACES.find(p => p.key === key) ?? CLOCK_PACES[0];
-    setTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
+    updateTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
   });
   const createInvite = () => run('invite', async () => {
     const invite = await api.createInvite(worldId, { role: inviteRole });
@@ -154,7 +198,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   return (
     <div className={panelClass} data-testid="multiplayer-panel">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Shared World</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Shared World</SectionHeading>
         <span className="text-xs text-gray-500">{turn.is_host ? 'You host' : 'Guest'}</span>
       </div>
 
@@ -212,14 +256,14 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                   {[1, 2, 3, 7].map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
               </label>
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="xs"
                 onClick={markReady}
                 disabled={busy !== null}
-                className={`${smallButton} bg-amber-600 hover:bg-amber-500 text-white`}
               >
                 I'm ready
-              </button>
+              </Button>
             </>
           )}
         </div>

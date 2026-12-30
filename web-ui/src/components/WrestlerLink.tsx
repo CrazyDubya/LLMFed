@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 
 /** A wrestler's name that opens their page: record, titles, best matches and rivals. */
 export default function WrestlerLink({ id, name, className }: { id: string; name: string; className?: string }) {

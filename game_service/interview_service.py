@@ -24,9 +24,10 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import divisions, intent_service, lookups, promo_judge
+from game_service.ticker_query_helpers import get_federation_roster, get_match_competitors
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
-    MatchParticipantDB, PostMatchInterviewDB, ShowDB, ShowSegmentDB, WorldDB,
+    PostMatchInterviewDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 
 FEATURE = "post_match"
@@ -53,26 +54,10 @@ def _d(value: str) -> date:
     return date.fromisoformat(str(value)[:10])
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def _on_roster(db: Session, world_id: str, federation_id: str, wrestler_id: str) -> bool:
     return db.query(ContractDB.id).filter_by(
         world_id=world_id, federation_id=federation_id, wrestler_id=wrestler_id, status="active",
     ).first() is not None
-
-
-def _roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        ContractDB.world_id == world_id, ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).order_by(GameWrestlerDB.id).all()
 
 
 def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
@@ -120,7 +105,7 @@ def open_matches(db: Session, world: WorldDB, show: ShowDB) -> List[Dict[str, An
             continue
         done = db.query(PostMatchInterviewDB).filter_by(match_id=match.id).first()
         speakers = []
-        for p in _competitors(db, match.id):
+        for p in get_match_competitors(db, match.id):
             w = db.get(GameWrestlerDB, p.wrestler_id)
             if w is not None:
                 speakers.append({"id": w.id, "name": w.name, "alignment": w.alignment,
@@ -148,7 +133,9 @@ def _within_window(world: WorldDB, show: ShowDB) -> bool:
 def call_targets(db: Session, world: WorldDB, show: ShowDB, wrestler: GameWrestlerDB) -> List[Dict[str, Any]]:
     """Who the speaker could call out: same roster, allowed to face them."""
     mixed = divisions.intergender(world)
-    return [{"id": w.id, "name": w.name} for w in _roster(db, world.id, show.federation_id)
+    return [{"id": w.id, "name": w.name} for w in get_federation_roster(
+        db, show.federation_id, world_id=world.id, order_by=(GameWrestlerDB.id,),
+    )
             if w.id != wrestler.id and divisions.can_face(wrestler, w, mixed)]
 
 
@@ -166,7 +153,7 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
         raise ValueError(f"Interviews close {WINDOW_DAYS} days after the show")
     if db.query(PostMatchInterviewDB.id).filter_by(match_id=match.id).first() is not None:
         raise ValueError("Someone already spoke after this match")
-    if wrestler.id not in {p.wrestler_id for p in _competitors(db, match.id)}:
+    if wrestler.id not in {p.wrestler_id for p in get_match_competitors(db, match.id)}:
         raise ValueError("Only someone who was in the match can speak after it")
     if call not in CALLS:
         raise ValueError("Unknown call")
@@ -321,7 +308,7 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
     fallback = _template(wrestler, match, call, target, title, pick)
     if not use_llm:
         return fallback, False
-    from game_service.character_agent import _llm_call
+    from game_service import llm_client
     parts = [
         f"Wrestler: {wrestler.name} ({wrestler.alignment or 'tweener'}, pronouns {divisions.pronouns(wrestler)})",
         f"Gimmick: {wrestler.gimmick or 'none'}",
@@ -337,8 +324,8 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
         parts.append("Announce that they are turning their back on the fans.")
     if call == "turn_face":
         parts.append("Announce that they are done being a villain and stand with the fans.")
-    text = _llm_call(SYSTEM_PROMPT, "\n".join(parts), "", temperature=0.9,
-                     max_tokens=AI_MAX_TOKENS, feature=FEATURE)
+    text = llm_client.llm_call(SYSTEM_PROMPT, "\n".join(parts), "", temperature=0.9,
+                               max_tokens=AI_MAX_TOKENS, feature=FEATURE)
     text = (text or "").strip().strip('"')
     if len(text) < MIN_CHARS:
         return fallback, False
@@ -402,7 +389,9 @@ def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[Show
             title = None
     if call == "none":
         mixed = divisions.intergender(world)
-        others = [w for w in _roster(db, world.id, show.federation_id)
+        others = [w for w in get_federation_roster(
+            db, show.federation_id, world_id=world.id, order_by=(GameWrestlerDB.id,),
+        )
                   if w.id != wrestler.id and divisions.can_face(wrestler, w, mixed)]
         target = intent_service._pick_above(wrestler, others)
         if target is not None:

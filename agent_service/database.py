@@ -4,11 +4,23 @@ import sqlite3
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from agent_service import json_text
 
 logger = logging.getLogger(__name__)
+
+
+def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
+    """Enable WAL mode and a 30s busy timeout on SQLite connections."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+    finally:
+        cursor.close()
+
 
 # Use aiosqlite for async sqlite
 DEFAULT_URL = "sqlite+aiosqlite:///./llmfed.db"
@@ -73,6 +85,8 @@ engine = create_async_engine(
     connect_args=dict(SQLITE_CONNECT_ARGS) if "sqlite" in DATABASE_URL else {},
     json_deserializer=json_text.read,
 )
+if DATABASE_URL.startswith("sqlite"):
+    event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
 
 if DATABASE_URL.startswith("sqlite"):
     read_while_writing(engine.sync_engine)
@@ -83,8 +97,6 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False
 )
-
-Base = declarative_base()
 
 # Sync engine for call sites that still use the classic Session API
 # (db.query / db.commit without await). Async get_db() stays for routes
@@ -104,6 +116,7 @@ sync_engine = create_engine(
     json_deserializer=json_text.read,
 )
 if SYNC_DATABASE_URL.startswith("sqlite"):
+    event.listen(sync_engine, "connect", _configure_sqlite_connection)
     queue_sqlite_writers(sync_engine)
     read_while_writing(sync_engine)
 SessionLocal = sessionmaker(bind=sync_engine, autoflush=False)
@@ -132,7 +145,7 @@ def get_db_sync():
 
 
 def _model_base():
-    # Models register on models.db_models.Base, not the unused Base above.
+    # Ensure all ORM models are imported so their tables register on Base.metadata.
     import models  # noqa: F401
     from models.db_models import Base as ModelBase
     return ModelBase

@@ -48,12 +48,12 @@ test('a promoter books and runs a show, then a rival joins from an invite', asyn
   const signed: string[] = []
   for (let i = 0; i < 4; i++) {
     const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Sign' }) }).first()
-    const name = (await row.getByRole('cell').first().innerText()).trim()
+    const name = (await row.getByRole('rowheader').first().innerText()).trim()
     const before = await gameDate(page)
     await row.getByRole('button', { name: 'Sign' }).click()
     // Signing takes the day; wait for the date to move before the next one.
     await expect(page.getByText(`Promoter Mode | ${addDays(before, 1)}`)).toBeVisible()
-    await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0)
+    await expect(page.getByRole('rowheader', { name, exact: true })).toHaveCount(0)
     signed.push(name)
   }
   await page.goto('/promoter/roster')
@@ -67,8 +67,9 @@ test('a promoter books and runs a show, then a rival joins from an invite', asyn
   await page.getByLabel('Show name').fill(showName)
   await page.locator('#show-date').fill(showDate)
   await page.getByRole('button', { name: 'Book New Show' }).click()
-  await expect(page.getByRole('status').filter({ hasText: `Booked ${showName}.` })).toBeVisible()
-  await page.getByRole('link', { name: 'Build Card' }).click()
+  const booked = page.getByRole('status').filter({ hasText: `Booked ${showName}.` })
+  await expect(booked).toBeVisible()
+  await booked.getByRole('link', { name: 'Build Card' }).click()
   await expect(page).toHaveURL(/\/show\/[^/]+\/book$/)
   const showId = /\/show\/([^/]+)\/book$/.exec(page.url())![1]
 

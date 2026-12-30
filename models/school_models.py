@@ -3,27 +3,17 @@ Developmental models: a promotion's wrestling school and the prospects it
 scouts, trains and calls up.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class SchoolDB(Base):
     """One promotion's wrestling school: its level and its head coach."""
     __tablename__ = "schools"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, unique=True)
     level = Column(Integer, nullable=False, default=1)  # 1 to 3
@@ -31,7 +21,7 @@ class SchoolDB(Base):
     opened_date = Column(String(10), nullable=False)
     last_scouted_date = Column(String(10), nullable=True)
     graduates = Column(Integer, nullable=False, default=0)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class TraineeDB(Base):
@@ -40,7 +30,7 @@ class TraineeDB(Base):
     report shows a range around it."""
     __tablename__ = "trainees"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, unique=True)
@@ -55,4 +45,4 @@ class TraineeDB(Base):
     scouted_date = Column(String(10), nullable=False)
     enrolled_date = Column(String(10), nullable=True)
     finished_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

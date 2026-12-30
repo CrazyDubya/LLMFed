@@ -31,9 +31,11 @@ test('wrestler career loads stats, trains a skill, and navigates career tabs', a
   await page.getByRole('button', { name: 'Train!' }).click()
   await expect(page.getByText(`Wrestler Mode | ${addDays(initialDate, 1)}`)).toBeVisible({ timeout: 30_000 })
 
-  // Career tab loads career overview and goals without error alerts.
+  // Career tab loads the Career Hub dossier, schedule, promo studio, and goals without error alerts.
   await page.getByRole('tab', { name: 'Career' }).click()
-  await expect(page.getByRole('heading', { name: 'Career Overview' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Career Dossier' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Upcoming Schedule' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Promo Studio' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Career goals' })).toBeVisible()
 
   // World tab loads federations and recent events.

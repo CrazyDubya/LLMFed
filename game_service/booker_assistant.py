@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import llm_policy
+from game_service.ticker_query_helpers import get_federation_roster
 from models.core_models import WorldDB, WorldStateDB
 from models.defaults import unless_none
 from models.game_models import (
@@ -83,14 +84,6 @@ def _own_topics(question: str, lookups) -> List[str]:
 # Read-only lookups
 # ---------------------------------------------------------------------------
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active")]
-    if not ids:
-        return []
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False)).all()
-
-
 def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     shows = (db.query(ShowDB)
              .filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True))
@@ -110,7 +103,7 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
         lines.append(f"Only one rated show so far: {rated[0].name} at {rated[0].overall_rating} stars.")
     else:
         lines.append("No shows have been rated yet.")
-    roster = _roster(db, fed.id)
+    roster = get_federation_roster(db, fed.id, exclude_inactive=True, distinct=True)
     hurt = [w for w in roster if w.is_injured]
     top = sorted(roster, key=lambda w: (w.popularity or 0), reverse=True)[:5]
     hurt_top = [w.name for w in top if w.is_injured]
@@ -123,7 +116,7 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
 
 
 def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    roster = _roster(db, fed.id)
+    roster = get_federation_roster(db, fed.id, exclude_inactive=True, distinct=True)
     titles = db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id,
                                              ChampionshipDB.is_active.isnot(False)).all()
     holders = {t.current_holder_id for t in titles if t.current_holder_id}
@@ -183,7 +176,7 @@ def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
 
 
 def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    roster = _roster(db, fed.id)
+    roster = get_federation_roster(db, fed.id, exclude_inactive=True, distinct=True)
     lines = []
     hurt = [w for w in roster if w.is_injured]
     if hurt:
@@ -293,9 +286,9 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
                                     f"Ready for you to confirm: {ready}" if ready else "") if p)
     answer, by_ai = plain, False
     if llm_policy.allowed(FEATURE):
-        from game_service.character_agent import _llm_call
+        from game_service import llm_client
         user = f"<question>{_clean(question)}</question>\n<facts>\n{_clean(plain)}\n</facts>"
-        reply = (_llm_call(SYSTEM_PROMPT, user, plain, temperature=0.4, max_tokens=260, feature=FEATURE) or "").strip()
+        reply = (llm_client.llm_call(SYSTEM_PROMPT, user, plain, temperature=0.4, max_tokens=260, feature=FEATURE) or "").strip()
         if reply and reply != plain:
             answer, by_ai = reply, True
     proposal = facts.get("plan", {}).get("proposal")

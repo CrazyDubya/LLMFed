@@ -92,21 +92,27 @@ def attach(db: Session, match: MatchDB, kind: Optional[str]) -> Optional[dict]:
     if stakes_of(match):
         raise StakesError("That match already has stakes.")
     parts = _competitors(db, match)
+    return _put_on(match, validate_booking(db, kind, [p.wrestler_id for p in parts], _sides(parts)))
+
+
+def validate_booking(db: Session, kind: str, ids: List[str], sides: Dict) -> dict:
+    """Check the proposed sides before changing either the stakes or the participants."""
+    if kind not in KINDS:
+        raise StakesError("Unknown stakes")
     if kind in GROUP_KINDS:
-        groups = [_group(db, kind, side) for side in _sides(parts).values()]
+        groups = [_group(db, kind, side) for side in sides.values()]
         if len(groups) != 2 or not all(groups) or groups[0].id == groups[1].id:
             raise StakesError("Both sides have to be regular tag teams." if kind == TEAM_SPLIT
                               else "Each side has to come from its own stable.")
-        return _put_on(match, {"kind": kind, "label": KINDS[kind], "groups": [g.name for g in groups]})
-    if len(parts) != 2:
+        return {"kind": kind, "label": KINDS[kind], "groups": [g.name for g in groups]}
+    if len(ids) != 2:
         raise StakesError("Stakes need a one-on-one match.")
-    ids = [p.wrestler_id for p in parts]
     if kind in PLAYER_PROTECTED:
         controlled = db.query(PlayerDB).filter(PlayerDB.wrestler_id.in_(ids)).first()
         if controlled is not None:
             name = db.get(GameWrestlerDB, controlled.wrestler_id).name
             raise StakesError(f"{name} is a player's wrestler; only hair can be on the line for them.")
-    return _put_on(match, {"kind": kind, "label": KINDS[kind]})
+    return {"kind": kind, "label": KINDS[kind]}
 
 
 def _put_on(match: MatchDB, stakes: dict) -> dict:

@@ -22,15 +22,17 @@ opener from the digest itself; otherwise a template does.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from game_service import league_clock, llm_policy
+from game_service import league_clock, llm_client, llm_policy
+from game_service.ticker_query_helpers import get_wrestler_names
+from game_service.formatting import format_usd
 from models.core_models import PlayerDB, WorldDB
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
-from models.wrestler_models import ContractDB, GameWrestlerDB
+from models.wrestler_models import ContractDB
 from models.intent_models import WrestlerIntentDB
 from models.show_models import GameNarrativeLogDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
 from models.talk_models import BackstageTalkDB
@@ -71,17 +73,6 @@ def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
         _mark(player, tick)
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
-    ids = {i for i in ids if i}
-    if not ids:
-        return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
-
-
-def _money(amount: Optional[float]) -> str:
-    return f"${amount:,.0f}" if amount is not None else "an unknown sum"
-
-
 def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
     shows = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.federation_id == federation_id,
@@ -115,7 +106,7 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
             if other.role == "competitor" and other.wrestler_id != wrestler_id
             and (participant.team is None or other.team != participant.team)
         ]
-    names = _names(db, [w for ws in opponents.values() for w in ws])
+    names = get_wrestler_names(db, [w for ws in opponents.values() for w in ws])
     lines = []
     for match, show, participant in rows:
         against = " and ".join(names.get(w, "someone") for w in opponents[match.id]) or "the field"
@@ -143,7 +134,7 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
         TalentOfferDB.offered_date <= until,
         or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until),
     ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
-    names = _names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
+    names = get_wrestler_names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
     lines = []
     for row in renewals:
         name = names.get(row.wrestler_id, "A wrestler")
@@ -154,7 +145,10 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     for offer in offers:
         name = names.get(offer.wrestler_id, "a wrestler")
         how = "turned down" if offer.status == "rejected" else "ran out on"
-        lines.append(f"Your offer to {name} ({_money(offer.salary_offered)} a week): they {how} it.")
+        lines.append(
+            f"Your offer to {name} ({format_usd(offer.salary_offered, none_text='an unknown sum')} a week): "
+            f"they {how} it."
+        )
     return lines
 
 
@@ -185,7 +179,7 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
             BackstageTalkDB.promise_status == "open",
             BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS),
         ).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id).all()
-        names = _names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
+        names = get_wrestler_names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
         for row in renewals:
             what = "answered your offer" if row.status == "countered" else "is ready to talk about a new deal"
             lines.append(f"{names.get(row.wrestler_id, 'A wrestler')} {what}. Their contract ends on {row.deadline}.")
@@ -206,7 +200,9 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
         ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
         for offer, fed_name in offers:
             until = f", open until {offer.expires_date}" if offer.expires_date else ""
-            lines.append(f"{fed_name} offered you {_money(offer.salary_offered)} a week{until}.")
+            lines.append(
+                f"{fed_name} offered you {format_usd(offer.salary_offered, none_text='an unknown sum')} a week{until}."
+            )
     return lines
 
 
@@ -261,24 +257,26 @@ def _template_opener(days: int, sections: Dict[str, Dict[str, Any]], promoter: b
 
 
 def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
+    def _prompts() -> tuple[str, str]:
+        facts = "\n".join(
+            f"{title}: " + " ".join(sections[key]["lines"])
+            for key, title in (("results", "Results"), ("done_for_you", "Done in their name"), ("lost", "Lost"),
+                               ("waiting", "Waiting"), ("rivals", "Rivals"))
+            if sections[key]["lines"]
+        ) or "Nothing happened that involves them."
+        system = (
+            "You are a wrestling promotion's backstage assistant catching your boss up after time away. "
+            "Plain, warm, direct. Use only the facts given; never invent names, numbers or events."
+        )
+        user = (
+            f"{days} game days passed while your boss was away. Facts:\n{facts}\n\n"
+            "Write two sentences: what matters most, then what needs them first. No lists, no quotation marks."
+        )
+        return system, user
 
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    facts = "\n".join(
-        f"{title}: " + " ".join(sections[key]["lines"])
-        for key, title in (("results", "Results"), ("done_for_you", "Done in their name"), ("lost", "Lost"),
-                           ("waiting", "Waiting"), ("rivals", "Rivals"))
-        if sections[key]["lines"]
-    ) or "Nothing happened that involves them."
-    text = _llm_call(
-        "You are a wrestling promotion's backstage assistant catching your boss up after time away. "
-        "Plain, warm, direct. Use only the facts given; never invent names, numbers or events.",
-        f"{days} game days passed while your boss was away. Facts:\n{facts}\n\n"
-        "Write two sentences: what matters most, then what needs them first. No lists, no quotation marks.",
-        fallback, temperature=0.5, max_tokens=120, feature=FEATURE,
+    return llm_client.llm_call_with_status(
+        _prompts, fallback, temperature=0.5, max_tokens=120, feature=FEATURE,
     )
-    return text, text != fallback
 
 
 def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:

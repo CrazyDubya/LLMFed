@@ -1,6 +1,8 @@
+import { SectionHeading } from '../components/ui';
+import { CrowdReactionBadge, MatchStoryNotes, PostShowStorytelling } from "../components/ShowStorytelling";
 import { Fragment, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type MyStars as Rating, type ShowSummary, type SlotFormat } from '../api/client';
@@ -12,17 +14,22 @@ import RevoicePanel from '../components/RevoicePanel';
 import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
+import CommentaryBoothModal from '../components/CommentaryBoothModal';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
-import QuarterHourChart from '../components/QuarterHourChart';
-import HouseShowReportPanel from '../components/HouseShowReportPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
+import WrestlerLink from '../components/WrestlerLink';
 import { linesBySpot } from '../utils/commentary';
-import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
-import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
+import { formatDollars } from '../utils/currency';
+import { type MatchOrder } from '../utils/matchOrder';
+import { phaseLabel, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
 import { loadMatch } from '../utils/loadMatch';
-import { formatMatchup, type MatchParticipant } from '../utils/matchup';
+import { groupMatchupSides, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
+import { StatusBanner } from '../components/ui';
 
 interface Segment extends PromoDetails {
   id: string;
@@ -86,14 +93,13 @@ export default function ShowViewerPage() {
   const [searchParams] = useSearchParams();
   const { playerType, federationId } = useGame();
   const watchWorldId = searchParams.get('watch');
-  const watchBack = watchWorldId
-    ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
-    : null;
-  const back = watchBack ?? backTarget(playerType);
+  const back = backTarget(playerType, watchWorldId);
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
   const [commentaryOff, setCommentaryOff] = useState<Record<string, boolean>>({});
+  const [boothModalOpen, setBoothModalOpen] = useState(false);
+  const [boothSavedNotice, setBoothSavedNotice] = useState<string | null>(null);
   const cardQueryKey = ['show-card', showId];
   const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[]; house_report?: HouseShowReport | null }>({
     queryKey: cardQueryKey,
@@ -104,6 +110,7 @@ export default function ShowViewerPage() {
     refetchOnReconnect: false,
   });
   const { show: showData, segments = [], house_report: houseReport } = data ?? {};
+  useDocumentTitle(showData?.name, 'Show');
   const matchIds = [...new Set(segments.flatMap(seg => seg.match_id ? [seg.match_id] : []))];
   const matchQueries = useQueries({
     queries: matchIds.map(matchId => ({
@@ -134,6 +141,10 @@ export default function ShowViewerPage() {
     ? Object.fromEntries(Object.entries(audience.segments).map(([name, seg]) => [name, seg.population]))
     : null;
   const pendingShow = showData?.is_completed === false && !showData.is_canceled ? showData : null;
+  const canEditBooth = playerType === 'promoter'
+    && !!federationId
+    && !!showData?.federation_id
+    && showData.federation_id === federationId;
 
   useWorldSocket(pendingShow?.world_id ?? null, {
     onMessage: event => {
@@ -197,78 +208,89 @@ export default function ShowViewerPage() {
     return '*'.repeat(full) + (half ? '1/2' : '') + ` (${rating.toFixed(1)})`;
   };
 
-  const crowdColor = (reaction: string | null) => {
-    if (!reaction) return 'text-gray-400';
-    if (reaction === 'pop') return 'text-green-400';
-    if (reaction === 'heat') return 'text-red-400';
-    if (reaction === 'rejected') return 'text-orange-400';
-    if (reaction === 'silence') return 'text-gray-500';
-    return 'text-yellow-400';
-  };
-
   if (isPending) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
+      <PageShell mainClassName="min-h-screen flex items-center justify-center text-gray-400">
         Loading show...
-      </div>
+      </PageShell>
     );
   }
 
   if (error && (!showData || (error instanceof ApiError && error.status === 404))) {
     return (
-      <div className="min-h-screen bg-surface">
+      <PageShell>
         <div className="max-w-4xl mx-auto px-6 pt-6">
-          <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <StatusBanner as="p" tone="error">
             {getErrorMessage(error)}
-          </p>
-          <Link to={watchBack?.to ?? '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
-            {watchBack?.label ?? 'Back to Shows Hub'}
+          </StatusBanner>
+          <Link to={watchWorldId ? back.to : '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            {watchWorldId ? back.label : 'Back to Shows Hub'}
           </Link>
         </div>
-      </div>
+      </PageShell>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
-        <div className="max-w-4xl mx-auto flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{showData?.name || 'Show'}</h1>
-            <p className="text-sm text-gray-400">
-              {showData?.game_date} | {showData?.venue} | {showData?.show_type}
-              {showData?.is_completed && (
-                <span className="ml-2 text-amber-300">
-                  Rating: {showData.overall_rating} | Attendance: {showData.attendance?.toLocaleString()}
-                </span>
-              )}
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-col items-end">
-            <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-              {back.label}
-            </Link>
-            {showId && (
-              <Link to={`/show/${showId}/page`} className="text-xs text-amber-400 hover:text-amber-300">
-                Poster and share page
-              </Link>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
+      <div className="max-w-4xl mx-auto flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{showData?.name || 'Show'}</h1>
+          <p className="text-sm text-gray-400">
+            {showData?.game_date} | {showData?.venue} | {showData?.show_type}
+            {showData?.is_completed && (
+              <span className="ml-2 text-amber-300">
+                Rating: {showData.overall_rating} | Attendance: {showData.attendance?.toLocaleString()}
+              </span>
             )}
-          </div>
+          </p>
+            {canEditBooth && (
+              <button
+                type="button"
+                onClick={() => setBoothModalOpen(true)}
+                className="mt-1 text-xs font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300 underline-offset-2 hover:underline"
+              >
+                Edit booth
+              </button>
+            )}
         </div>
-      </header>
+        <div className="flex shrink-0 flex-col items-end">
+          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            {back.label}
+          </Link>
+          {showId && (
+            <Link to={`/show/${showId}/page`} className="text-xs text-amber-400 hover:text-amber-300">
+              Poster and share page
+            </Link>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
+
+      {boothSavedNotice && (
+        <div className="max-w-4xl mx-auto px-6 mt-4">
+          <p role="status" className="bg-amber-950/40 border border-amber-800/60 rounded p-2.5 text-amber-200 text-xs">
+            {boothSavedNotice}
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="max-w-4xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <StatusBanner tone="error">
             {getErrorMessage(error)}
-          </div>
+          </StatusBanner>
         </div>
       )}
 
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
         {showData?.is_canceled ? (
           <div className="rounded-lg border border-gray-800 bg-panel p-6 text-center">
-            <h2 className="mb-2 text-lg font-bold text-white">Show Canceled</h2>
+            <SectionHeading as="h2" variant="display" className="mb-2 text-lg font-bold text-white">Show Canceled</SectionHeading>
             <p className="text-sm text-gray-400">Nothing was booked for this show. It did not run or earn revenue.</p>
           </div>
         ) : segments.length === 0 && (
@@ -316,21 +338,31 @@ export default function ShowViewerPage() {
                   {seg.actual_duration_minutes && (
                     <span className="text-gray-500">{seg.actual_duration_minutes}min</span>
                   )}
-                  {seg.crowd_reaction && (
-                    <span className={crowdColor(seg.crowd_reaction)}>
-                      {seg.crowd_reaction}
-                    </span>
-                  )}
+                  <CrowdReactionBadge reaction={seg.crowd_reaction} />
                 </div>
               </div>
 
               {/* Segment body */}
               <div className="px-4 py-4">
-                {seg.segment_type === 'match' && seg.participants.length > 0 && (
-                  <p className="text-white text-lg font-semibold mb-1">
-                    {formatMatchup(seg.participants)}
-                  </p>
-                )}
+                {seg.segment_type === 'match' && seg.participants.length > 0 && (() => {
+                  const sides = groupMatchupSides(seg.participants);
+                  if (sides.length === 0) return null;
+                  return (
+                    <p className="text-white text-lg font-semibold mb-1">
+                      {sides.map((side, sideIdx) => (
+                        <Fragment key={side.map(p => p.wrestler_id).join('-')}>
+                          {sideIdx > 0 && ' vs '}
+                          {side.map((p, pIdx) => (
+                            <Fragment key={p.wrestler_id}>
+                              {pIdx > 0 && ' & '}
+                              <WrestlerLink id={p.wrestler_id} name={p.name} />
+                            </Fragment>
+                          ))}
+                        </Fragment>
+                      ))}
+                    </p>
+                  );
+                })()}
                 {seg.segment_type === 'match' && match ? (
                   <div>
                     <div className="flex items-center justify-between mb-3">
@@ -433,9 +465,23 @@ export default function ShowViewerPage() {
                               <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
-                                  <p className="text-xs text-gray-500">
-                                    On the call: {booth.team.pbp.name} and {booth.team.color.name}
-                                  </p>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-xs text-gray-500">
+                                        On the call: {booth.team.pbp.name} and {booth.team.color.name}
+                                      </p>
+                                      <ProvenanceBadge source={booth.source} />
+                                    </div>
+                                    {canEditBooth && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setBoothModalOpen(true)}
+                                        className="text-[11px] font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300"
+                                      >
+                                        Edit booth
+                                      </button>
+                                    )}
+                                  </div>
                                   {booth.intro.map((line, i) => (
                                     <p key={i} className="text-gray-300">
                                       <span className="font-semibold text-sky-300">{line.name}:</span> {line.line}
@@ -493,22 +539,7 @@ export default function ShowViewerPage() {
                                   ))
                                 }
                               </div>
-                              {entryLine(replay.order) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Entrances:</span> {entryLine(replay.order)}
-                                </p>
-                              )}
-                              {eliminationLine(replay.order) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Eliminated:</span>{' '}
-                                  {eliminationLine(replay.order)}
-                                </p>
-                              )}
-                              {storySummary(replay.story) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Story:</span> {storySummary(replay.story)}
-                                </p>
-                              )}
+                              <MatchStoryNotes story={replay.story} order={replay.order} />
                               {booth?.recap && (
                                 <p className="mt-2 text-sm text-gray-300">
                                   <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}
@@ -575,7 +606,7 @@ export default function ShowViewerPage() {
         {/* Show summary */}
         {showData?.is_completed && segments.length > 0 && (
           <div className="bg-panel rounded-lg border border-amber-800/50 p-6 text-center">
-            <h3 className="text-amber-400 text-lg font-bold mb-2">Show Complete</h3>
+            <SectionHeading as="h2" variant="panel" className="text-amber-400 text-lg font-bold mb-2">Show Complete</SectionHeading>
             {showData.region && <p className="mb-3 text-sm text-gray-400">Market: {showData.region}</p>}
             <div className="flex flex-wrap justify-center gap-8 text-sm">
               <div>
@@ -590,14 +621,14 @@ export default function ShowViewerPage() {
                 <div>
                   <span className="text-gray-400">Gate Revenue</span>
                   <div className="text-2xl text-green-400 font-bold">
-                    ${showData.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    {formatDollars(showData.gate_revenue)}
                   </div>
                 </div>
               )}
               {showData.venue_cost != null && (
                 <div>
                   <span className="text-gray-400">Room Cost</span>
-                  <div className="text-2xl text-white font-bold">${showData.venue_cost.toLocaleString()}</div>
+                  <div className="text-2xl text-white font-bold">{formatDollars(showData.venue_cost)}</div>
                 </div>
               )}
               {showData.tv_rating && (
@@ -607,8 +638,7 @@ export default function ShowViewerPage() {
                 </div>
               )}
             </div>
-            {showData.quarter_hours && <QuarterHourChart points={showData.quarter_hours} />}
-            {houseReport && <HouseShowReportPanel report={houseReport} />}
+            <PostShowStorytelling quarterHours={showData.quarter_hours} houseReport={houseReport} />
           </div>
         )}
 
@@ -616,6 +646,16 @@ export default function ShowViewerPage() {
           <PostMatchInterviewPanel showId={showId} />
         )}
       </div>
-    </div>
+      {canEditBooth && federationId && (
+        <CommentaryBoothModal
+          federationId={federationId}
+          open={boothModalOpen}
+          onClose={() => setBoothModalOpen(false)}
+          onSaved={team => setBoothSavedNotice(
+            `Commentary booth updated: ${team.pbp.name} and ${team.color.name}. Subsequent shows will use this booth.`,
+          )}
+        />
+      )}
+    </PageShell>
   );
 }

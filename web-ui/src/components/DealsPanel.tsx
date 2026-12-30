@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { Skeleton } from './ui';
+import { Button, Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
@@ -16,10 +17,6 @@ export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   vetoed: 'Vetoed by the host',
 };
 
-function dollars(amount: number | null | undefined): string {
-  return `$${Math.round(amount ?? 0).toLocaleString('en-US')}`;
-}
-
 /** One line that says what a deal does, from the viewer's side. */
 export function describeDeal(deal: PromoterDeal, viewerId: string): string {
   const fedName = (id: string) => (id === deal.proposer.federation_id ? deal.proposer.name : deal.partner.name);
@@ -27,17 +24,17 @@ export function describeDeal(deal: PromoterDeal, viewerId: string): string {
     const { wrestler, weeks, fee, salary_weekly: salary, borrower_federation_id: borrower } = deal.loan;
     const who = borrower === viewerId ? 'you' : fedName(borrower);
     const pays = borrower === viewerId ? 'You pay' : `${fedName(borrower)} pays`;
-    const feeText = fee > 0 ? ` plus a ${dollars(fee)} fee` : '';
+    const feeText = fee > 0 ? ` plus a ${formatDollars(fee)} fee` : '';
     return `${wrestler.name} on loan to ${who} for ${weeks} week${weeks === 1 ? '' : 's'}. `
-      + `${pays} their ${dollars(salary)}/week salary${feeText}.`;
+      + `${pays} their ${formatDollars(salary)}/week salary${feeText}.`;
   }
   if (deal.kind === 'trade' && deal.trade) {
     const mine = deal.proposer.federation_id === viewerId;
     const give = mine ? deal.trade.give : deal.trade.get;
     const get = mine ? deal.trade.get : deal.trade.give;
     const cash = mine ? deal.trade.cash : -deal.trade.cash;
-    const pay = (list: typeof give) => list.map(w => `${w.name} (${dollars(w.salary_weekly)}/week)`).join(', ') || 'nobody';
-    const cashText = cash > 0 ? ` You pay ${dollars(cash)}.` : cash < 0 ? ` You receive ${dollars(-cash)}.` : '';
+    const pay = (list: typeof give) => list.map(w => `${w.name} (${formatDollars(w.salary_weekly)}/week)`).join(', ') || 'nobody';
+    const cashText = cash > 0 ? ` You pay ${formatDollars(cash)}.` : cash < 0 ? ` You receive ${formatDollars(-cash)}.` : '';
     return `You give ${pay(give)}. You get ${pay(get)}.${cashText}`;
   }
   if (deal.kind === 'supershow' && deal.supershow) {
@@ -45,7 +42,7 @@ export function describeDeal(deal: PromoterDeal, viewerId: string): string {
     const host = s.you_host ? 'you host' : `${fedName(s.host_federation_id)} hosts`;
     const share = s.you_host ? `${s.guest_share}% of the gate goes to ${fedName(s.guest_federation_id)}`
       : `you get ${s.guest_share}% of the gate`;
-    const settled = s.gate != null ? ` The gate was ${dollars(s.gate)}, so ${dollars(s.guest_cut)} went to the guest.` : '';
+    const settled = s.gate != null ? ` The gate was ${formatDollars(s.gate)}, so ${formatDollars(s.guest_cut)} went to the guest.` : '';
     return `Joint supershow: ${s.show_name} on ${s.show_date}, ${host}. Each side books ${s.segments_each} `
       + `segments, and ${share}.${settled}`;
   }
@@ -180,7 +177,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
 
   return (
     <section aria-label="Deals with other promotions" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Deals with other promotions</h2>
+      <h2 className="heading-display font-semibold text-white">Deals with other promotions</h2>
       <p className="mt-1 text-xs text-gray-500">
         Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks, trade wrestlers, or co-promote one of your shows.
         AI promotions answer at once and may bargain. Another player has {data?.limits.respond_days ?? 7} days to
@@ -218,14 +215,14 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
                 <div className="mt-2 flex flex-wrap gap-2">
                   {deal.can_answer && (
                     <>
-                      <button
-                        type="button"
+                      <Button
+                        variant="success"
+                        size="xs"
                         disabled={busy}
                         onClick={() => { void run(() => api.answerDeal(deal.id, 'accept')); }}
-                        className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
                       >
                         Accept
-                      </button>
+                      </Button>
                       <button
                         type="button"
                         disabled={busy}

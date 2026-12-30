@@ -291,7 +291,7 @@ def _next_stop(db: Session, world: WorldDB, note: Dict[str, Any], title: Champio
         payee = _home(db, visitor.id)
         try:
             segment = _book_match(db, show, world.id, [visitor.id, chosen[0].id], is_title_match=True, championship_id=title.id,
-                                  title_federation_id=title.federation_id, planned_duration_minutes=20)
+                                  title_federation_id=title.federation_id, planned_duration_minutes=20, check_roster=False)
         except ValueError:
             continue
         billing = f"{visitor.name} against {chosen[0].name}"

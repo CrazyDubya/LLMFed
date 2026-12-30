@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type BusinessOffice } from '../api/client';
 import BusinessOfficePanel from './BusinessOfficePanel';
@@ -25,7 +26,7 @@ it('sets ticket prices and opens TV talks', async () => {
     tv_talks: { status: 'open', network: 'Blacktop TV', offer: 21000, round: 0, counters_left: 2,
       exec_line: '"Fair number."', history: [] },
   }));
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
 
   expect(await screen.findByText(/You aren't on TV/)).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Cheap' }));
@@ -54,12 +55,21 @@ it('shows the deal, sponsors and last week\'s books', async () => {
       costs: { salaries: 40000, operations: 9000, production: 0 }, net: 23000, notes: ['A note.'] },
   }));
   const sponsor = vi.spyOn(api, 'sponsorMove').mockResolvedValue(office());
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
 
   expect((await screen.findByTestId('tv-contract')).textContent).toContain('WaveSport pays $22,000 a week');
   expect(screen.getByText('Sunny Valley Cereal: Pulled out after a hardcore match at Carnage.')).toBeDefined();
-  expect(screen.getByText('$23,000')).toBeDefined();
-  expect(screen.queryByRole('cell', { name: 'Production' })).toBeNull();  // a zero line is left off
+  const books = screen.getByRole('table', { name: "Last week's books" });
+  const colHeaders = within(books).getAllByRole('columnheader');
+  expect(colHeaders.map(h => h.textContent)).toEqual(['Line item', 'Amount']);
+  expect(colHeaders.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+  const rowHeaders = within(books).getAllByRole('rowheader');
+  expect(rowHeaders.map(h => h.textContent)).toEqual([
+    'TV deal', 'Shows (gate, PPV, merch)', 'Sponsors', 'Salaries', 'Running costs', 'Net for the week to 2026-01-04',
+  ]);
+  expect(rowHeaders.every(h => h.getAttribute('scope') === 'row')).toBe(true);
+  expect(within(books).getByRole('cell', { name: '$23,000' })).toBeDefined();
+  expect(within(books).queryByRole('rowheader', { name: 'Production' })).toBeNull();  // a zero line is left off
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await waitFor(() => expect(sponsor).toHaveBeenCalledWith('f', 's1', 'accept'));
 });
@@ -69,7 +79,7 @@ it('hires medical staff', async () => {
     good: { weekly: 6000, days: 2 }, elite: { weekly: 12000, days: 3 } };
   vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({ medical_level: 'none', medical_levels }));
   const levers = vi.spyOn(api, 'setBusinessLevers').mockResolvedValue(office({ medical_level: 'good', medical_levels }));
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
   expect((await screen.findByTestId('medical-note')).textContent).toContain('own pace');
   fireEvent.click(screen.getByRole('button', { name: /^Good/ }));
   await waitFor(() => expect(levers).toHaveBeenCalledWith('f', { medical_level: 'good' }));
@@ -79,7 +89,7 @@ it('hires medical staff', async () => {
 it('says where the business cycle stands', async () => {
   vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({
     business_cycle: { enabled: true, multiplier: 1.09, phase: 'boom', trend: 'falling', percent: 9 } }));
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
   expect((await screen.findByTestId('business-cycle')).textContent)
     .toBe('The business is booming (+9% on crowds and TV money, falling).');
 });
@@ -92,7 +102,7 @@ it('plays networks off and accepts the one picked', async () => {
     ] };
   vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({ tv_talks: bids }));
   const tv = vi.spyOn(api, 'tvMove').mockResolvedValue(office({ tv_talks: bids }));
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Play them off' }));
   await waitFor(() => expect(tv).toHaveBeenCalledWith('f', 'play'));
   fireEvent.click(screen.getByRole('radio', { name: /Blacktop TV/ }));

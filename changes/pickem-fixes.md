@@ -1,0 +1,1 @@
+- **Pick'em fixes:** Handicap matches show their booked sides and use team popularity for underdog odds, guest promoters can't pick on their joint supershows, and the picked count updates when you make or clear a pick.

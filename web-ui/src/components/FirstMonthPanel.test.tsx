@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type FirstMonthView } from '../api/client';
 import FirstMonthPanel from './FirstMonthPanel';
@@ -26,7 +27,7 @@ const active: FirstMonthView = {
 it('shows the coach line, the goals and the nudges, and opens screens', async () => {
   vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
   const onOpen = vi.fn();
-  render(<FirstMonthPanel worldId="w" onOpen={onOpen} />);
+  renderWithQuery(<FirstMonthPanel worldId="w" onOpen={onOpen} />);
   expect((await screen.findByRole('status')).textContent).toContain("Ace's deal ends");
   expect(screen.getByText('Day 3 of 30 · 1 of 2 goals done')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Go to Talent Offers' }));
@@ -42,7 +43,7 @@ it('shows the coach line, the goals and the nudges, and opens screens', async ()
 it('hides itself when dismissed or over', async () => {
   vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
   const dismiss = vi.spyOn(api, 'dismissFirstMonth').mockResolvedValue({ ...active, status: 'dismissed' });
-  render(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+  renderWithQuery(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Hide this' }));
   await waitFor(() => expect(dismiss).toHaveBeenCalledWith('w'));
   await waitFor(() => expect(screen.queryByText('Your first month')).toBeNull());
@@ -50,7 +51,27 @@ it('hides itself when dismissed or over', async () => {
 
 it('shows nothing once the month is done', async () => {
   const get = vi.spyOn(api, 'getFirstMonth').mockResolvedValue({ status: 'done' });
-  const { container } = render(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+  const { container } = renderWithQuery(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.textContent).toBe('');
+});
+
+it('enforces minimum target size on goal and action buttons without placing underline on the button element', async () => {
+  vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
+  renderWithQuery(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+
+  const goalButton = await screen.findByRole('button', { name: 'Sign a free agent' });
+  expect(goalButton.classList.contains('underline')).toBe(false);
+  expect(goalButton.classList.contains('min-h-6')).toBe(true);
+  expect(goalButton.classList.contains('min-w-6')).toBe(true);
+  expect(goalButton.classList.contains('pointer-coarse:min-h-10')).toBe(true);
+  const labelSpan = goalButton.querySelector('span');
+  expect(labelSpan?.textContent).toBe('Sign a free agent');
+  expect(labelSpan?.classList.contains('underline')).toBe(true);
+
+  for (const name of ['Hide this', 'Go to Talent Offers', 'Open']) {
+    const actionButton = screen.getByRole('button', { name });
+    expect(actionButton.classList.contains('min-h-6')).toBe(true);
+    expect(actionButton.classList.contains('pointer-coarse:min-h-10')).toBe(true);
+  }
 });

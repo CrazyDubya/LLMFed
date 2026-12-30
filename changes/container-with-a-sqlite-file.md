@@ -1,0 +1,1 @@
+- **The container starts with a SQLite file:** with `DATABASE_URL=sqlite:///...` the start script waited for the database forever, because it opened the address in a different way from the game. It now uses the game's own connection.

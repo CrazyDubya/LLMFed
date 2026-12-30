@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PitchInboxItem } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { careerLabel } from '../utils/career';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PitchInboxPanelProps {
   worldId: string;
@@ -11,17 +14,19 @@ interface PitchInboxPanelProps {
 
 /** Character pitches from wrestler players on your roster, waiting for your call. */
 export default function PitchInboxPanel({ worldId, dayKey }: PitchInboxPanelProps) {
-  const [pitches, setPitches] = useState<PitchInboxItem[]>([]);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPitchInbox(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setPitches(Array.isArray(data?.pitches) ? data.pitches : []); })
-      .catch(() => { if (!controller.signal.aborted) setPitches([]); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['pitch-inbox', worldId, dayKey ?? null] as const;
+  const { data: pitches = [] } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getPitchInbox(worldId, signal);
+      return Array.isArray(data?.pitches) ? data.pitches : [];
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (pitches.length === 0 && !error) return null;
 
@@ -30,7 +35,7 @@ export default function PitchInboxPanel({ worldId, dayKey }: PitchInboxPanelProp
     setError('');
     try {
       const data = await api.decidePitch(worldId, id, approve);
-      setPitches(Array.isArray(data?.pitches) ? data.pitches : []);
+      queryClient.setQueryData<PitchInboxItem[]>(queryKey, Array.isArray(data?.pitches) ? data.pitches : []);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {
@@ -40,7 +45,7 @@ export default function PitchInboxPanel({ worldId, dayKey }: PitchInboxPanelProp
 
   return (
     <section aria-labelledby="pitch-inbox" className="bg-panel rounded-lg border border-gray-800 p-4 space-y-3">
-      <h3 id="pitch-inbox" className="text-white font-medium">Character pitches</h3>
+      <SectionHeading as="h2" variant="panel" id="pitch-inbox" className="text-white font-medium">Character pitches</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       <ul className="space-y-3">
         {pitches.map(p => (

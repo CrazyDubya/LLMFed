@@ -254,3 +254,25 @@ it('points a guest in a ready-check world to the World screen to mark ready', as
   expect(link.getAttribute('href')).toBe('/promoter/world');
   expect(screen.queryByRole('button', { name: 'Next Day' })).toBeNull();
 });
+
+it('exposes promoter and wrestler setup form errors via role=alert without moving focus', async () => {
+  stubApi({
+    'POST /game/new-game': () => Response.json({ message: 'World name already taken' }, { status: 400 }),
+  });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Promoter Mode/ }));
+  const promoterSubmit = screen.getByRole('button', { name: 'Start as Promoter' });
+  promoterSubmit.focus();
+  fireEvent.click(promoterSubmit);
+  expect((await screen.findByRole('alert')).textContent).toBe('World name already taken');
+  expect(document.activeElement).toBe(promoterSubmit);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('button', { name: /Wrestler Mode/ }));
+  const wrestlerSubmit = screen.getByRole('button', { name: 'Start as Wrestler' });
+  wrestlerSubmit.focus();
+  fireEvent.click(wrestlerSubmit);
+  expect((await screen.findByRole('alert')).textContent).toBe('World name already taken');
+  expect(document.activeElement).toBe(wrestlerSubmit);
+});

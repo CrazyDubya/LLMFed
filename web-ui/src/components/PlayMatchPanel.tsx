@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PlayMatchView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PlayMatchPanelProps {
   worldId: string;
@@ -22,17 +25,19 @@ function signed(n: number): string {
 
 /** Call the big moments of your next booked match before the show runs it. */
 export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatchPanelProps) {
-  const [view, setView] = useState<PlayMatchView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPlayMatch(worldId, wrestlerId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, wrestlerId, dayKey]);
+  const queryKey = ['play-match', worldId, wrestlerId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getPlayMatch(worldId, wrestlerId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view || !view.match) return null;
   const match = view.match;
@@ -42,7 +47,7 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
     setError('');
     try {
       const next = await api.callMatchBeat(worldId, wrestlerId, match.id, key);
-      if (isView(next)) setView(next);
+      if (isView(next)) queryClient.setQueryData<PlayMatchView | null>(queryKey, next);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {
@@ -55,7 +60,7 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
 
   return (
     <section aria-labelledby="play-match" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="play-match" className="text-white font-medium">Call your match</h3>
+      <SectionHeading as="h2" variant="panel" id="play-match" className="text-white font-medium">Call your match</SectionHeading>
       <p className="text-xs text-gray-400">
         {versus} at {match.show}, {match.date}{match.stipulation ? ` (${match.stipulation})` : ''}.
         Your calls tilt the odds and the crowd when the show runs it. A call can't be taken back.

@@ -47,54 +47,28 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # Reads any signed-in player may watch, like a spectator, whatever world they're in.
 # Older tests rely on this (test_world_write_access.py::test_outsider_can_read_world).
 # A world's private reads (federation money and health, AI settings and spend, the
-# scouting shortlist, audience) are for its own players and are not listed here.
+# scouting shortlist, audience) and guarded world reads are not listed here.
 SPECTATOR_READS = {
-    ("GET", "/game/worlds/{world_id}/promotion-war"),
     ("GET", "/game/worlds/{world_id}/monthly-summary"),  # public results, title changes and signings
-    ("GET", "/game/analytics/world/{world_id}/head-to-head"),
-    ("GET", "/game/analytics/world/{world_id}/leaderboard"),
-    ("GET", "/game/analytics/world/{world_id}/match-quality"),
-    ("GET", "/game/analytics/world/{world_id}/summary"),
-    ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
-    ("GET", "/game/championships/{championship_id}/history"),
     ("GET", "/game/championships/{championship_id}/lineage"),  # history across unifications
     ("GET", "/game/championships/{championship_id}/page"),
-    ("GET", "/game/federations/{federation_id}"),
-    ("GET", "/game/federations/{federation_id}/championships"),
     ("GET", "/game/federations/{federation_id}/championships/retired"),  # retired titles, like title histories
-    ("GET", "/game/federations/{federation_id}/roster"),
     ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
-    ("GET", "/game/federations/{federation_id}/shows"),
-    ("GET", "/game/matches/{match_id}"),
-    ("GET", "/game/matches/{match_id}/play-by-play"),
-    ("GET", "/game/shows/{show_id}/card"),
     ("GET", "/game/shows/{show_id}/results"),  # the matches above, all of a show at once
     ("GET", "/game/shows/{show_id}/page"),
     ("GET", "/game/shows/{show_id}/results-sheet"),  # the show page written out as text
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/storylines/{storyline_id}/story"),
-    ("GET", "/game/worlds/{world_id}"),
-    ("GET", "/game/worlds/{world_id}/federations"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/crowns"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
-    ("GET", "/game/worlds/{world_id}/free-agents"),
     ("GET", "/game/worlds/{world_id}/manager-bonds"),
     ("GET", "/game/worlds/{world_id}/managers"),
-    ("GET", "/game/worlds/{world_id}/narrative"),
-    ("GET", "/game/worlds/{world_id}/news"),
-    ("GET", "/game/worlds/{world_id}/social"),
     ("GET", "/game/worlds/{world_id}/stables"),
     ("GET", "/game/worlds/{world_id}/storylines"),
-    ("GET", "/game/worlds/{world_id}/wrestlers"),
-    ("GET", "/game/wrestlers/{wrestler_id}"),
-    ("GET", "/game/wrestlers/{wrestler_id}/manager"),
-    ("GET", "/game/wrestlers/{wrestler_id}/stable"),
-    ("GET", "/worlds/{world_id}/ppv-calendar"),
-    ("GET", "/worlds/{world_id}/shows"),
 }
 
-# Spectator reads that show a federation, with its money left out for outsiders.
+# World reads that show a federation, with its money left out for spectators.
 FEDERATION_MONEY = ("budget", "weekly_revenue", "weekly_expenses", "tv_deal_value")
 SHOWS_FEDERATIONS = {
     ("GET", "/game/federations/{federation_id}"),
@@ -104,6 +78,7 @@ SHOWS_FEDERATIONS = {
 # Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
+    ("GET", "/game/worlds/{world_id}/wrestlers/{wrestler_id}/hub"): "Only the player who is this wrestler; tests/test_wrestler_hub_routes.py covers it.",
     ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
     ("GET", "/game/worlds/{world_id}/my-manager"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
     ("GET", "/game/worlds/{world_id}/my-manager/prospects"): "Only a player who is a manager; tests/test_play_as_manager.py covers it.",
@@ -164,7 +139,7 @@ def _routes() -> List[Tuple[str, str]]:
 ROUTES = _routes()
 # The promoter's calls that destroy or replace what later calls use run last
 # (retiring a title would leave later title routes with nothing to find).
-OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith(("/restore", "/retire")), r))
+OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith(("/restore", "/retire", "/disband")), r))
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +307,14 @@ def _seed(w: World) -> None:
     stable = w.ok(c.post(f"/game/worlds/{wid}/stables", json={
         "name": "Test Stable", "founding_member_ids": [wrestlers[4], wrestlers[0]], "leader_id": wrestlers[4]}), 201)
     ids["stable_id"] = stable["id"]
+    existing_resp = w.ok(c.get(f"/game/federations/{fid}/tag-teams"))
+    existing_teams = existing_resp["teams"] if isinstance(existing_resp, dict) else existing_resp
+    if existing_teams:
+        ids["team_id"] = existing_teams[0].get("id") or existing_teams[0]["team_id"]
+    else:
+        team = w.ok(c.post(f"/game/federations/{fid}/tag-teams", json={
+            "name": "Test Tag Team", "wrestler1_id": wrestlers[2], "wrestler2_id": wrestlers[3]}), 200, 201)
+        ids["team_id"] = team["tag_team"]["id"]
     manager = w.ok(c.post(f"/game/worlds/{wid}/managers", params={"federation_id": fid},
                           json={"name": "Test Manager"}), 201)
     ids["manager_id"] = manager["id"]
@@ -438,6 +421,17 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.memory_models import MEMORY_TIER_MONTH, WrestlerMemoryDB
+        memory = db.query(WrestlerMemoryDB).filter_by(wrestler_id=ids["wrestlers"][0]).first()
+        if memory is None:
+            memory = WrestlerMemoryDB(
+                world_id=wid, wrestler_id=ids["wrestlers"][0], tier=MEMORY_TIER_MONTH,
+                period_start=today[:7] + "-01", period_end=today, summary="Route test memory.",
+                source="template", created_date=today,
+            )
+            db.add(memory)
+            db.flush()
+        ids["memory_id"] = memory.id
         from models.game_models import DebutVignetteDB
         vignette = DebutVignetteDB(world_id=wid, federation_id=fid, wrestler_id=ids["wrestlers"][2],
                                    started_on=today, weeks=2)
@@ -604,9 +598,14 @@ def test_every_open_route_is_still_a_route():
 
 @pytest.mark.parametrize("method,path", sorted(SHOWS_FEDERATIONS), ids=[f"{m} {p}" for m, p in sorted(SHOWS_FEDERATIONS)])
 def test_an_outsider_never_sees_a_federations_money(world, method, path):
-    outsider = _call(world, OUTSIDER, method, path).json()
+    assert _call(world, OUTSIDER, method, path).status_code == 404
+    wid, watcher_id = world.ids["world_id"], world.ids["spectator_user_id"]
+    with world.sessions.begin() as db:
+        if db.query(WorldSpectatorDB).filter_by(world_id=wid, user_id=watcher_id).first() is None:
+            db.add(WorldSpectatorDB(world_id=wid, user_id=watcher_id))
+    watcher = _call(world, watcher_id, method, path).json()
     owner = _call(world, OWNER, method, path).json()
-    for fed in outsider if isinstance(outsider, list) else [outsider]:
+    for fed in watcher if isinstance(watcher, list) else [watcher]:
         assert all(fed[field] is None for field in FEDERATION_MONEY), fed
     for fed in owner if isinstance(owner, list) else [owner]:
         # A federation another player (or a bot seat) runs is a rival's, hidden from the owner too.

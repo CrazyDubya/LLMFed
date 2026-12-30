@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   api, type ManagerClient, type ManagerMove, type ManagerProspect, type ManagerSkill, type MyManager, type World,
 } from '../api/client';
@@ -9,8 +9,9 @@ import LiveFeed from '../components/LiveFeed';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import NotificationBell from '../components/NotificationBell';
 import SchedulerControls from '../components/SchedulerControls';
-import { Boundary, Button, ConfirmButton, EmptyState } from '../components/ui';
+import { Boundary, Button, ConfirmButton, EmptyState, PageShell } from '../components/ui';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { getErrorMessage } from '../utils/errors';
@@ -80,7 +81,7 @@ function Prospects({ worldId, me, busy, run }: { worldId: string; me: MyManager;
   const full = me.clients.length >= me.room;
   return (
     <section aria-labelledby="prospects" className={box}>
-      <h2 id="prospects" className="text-white font-medium">Who needs a manager</h2>
+      <h2 id="prospects" className="heading-display text-white font-medium">Who needs a manager</h2>
       <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
         <input type="search" aria-label="Search wrestlers" placeholder="Search" value={search}
           onChange={e => setSearch(e.target.value)} className={input} />
@@ -122,13 +123,15 @@ export default function ManagerDashboard() {
   const [said, setSaid] = useState('');
   const [error, setError] = useState('');
   const seat = playerType === 'manager' ? playerId : null;
+  const managerName = me?.manager.name?.trim();
+  useDocumentTitle(managerName || 'Manager Dashboard', managerName ? 'Manager' : null);
 
   const load = useCallback(async (id: string) => {
     const [w, m] = await Promise.all([api.getWorld(id), api.getMyManager(id)]);
     return () => { setWorld(w); setMe(m); };
   }, []);
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } = useWrestlerRefresh(worldId, seat, load, setError);
-  const { connected, eventLog } = useWorldSocket(worldId, {
+  const { connected, eventStore } = useWorldSocket(worldId, {
     onTick: (event: WorldEvent) => { if (!event.world_id || event.world_id === worldId) onTick(event); },
     onShowCompleted,
     onReconnect,
@@ -151,38 +154,43 @@ export default function ManagerDashboard() {
   };
 
   if (!worldId || !seat) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
   const waiting = busy || advancing;
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{me?.manager.name ?? 'Your agency'}</h1>
-            <p className="text-sm text-gray-400">Manager Mode | {world?.current_game_date ?? '...'}{me && ` | ${money(me.money)}`}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {canAdvance && (
-              <>
-                <Button disabled={waiting} onClick={() => void advanceDay(1)}>{advancing ? 'Advancing...' : 'Next Day'}</Button>
-                <Button variant="secondary" disabled={waiting} onClick={() => void advanceDay(7)}>Next Week</Button>
-              </>
-            )}
-            <NotificationBell />
-            <button onClick={() => { clearGame(); navigate('/setup'); }} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm">Exit</button>
-          </div>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
+      <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">{me?.manager.name ?? 'Your agency'}</h1>
+          <p className="text-sm text-gray-400">Manager Mode | {world?.current_game_date ?? '...'}{me && ` | ${money(me.money)}`}</p>
         </div>
-      </header>
+        <div className="flex flex-wrap items-center gap-2">
+          {canAdvance && (
+            <>
+              <Button disabled={waiting} onClick={() => void advanceDay(1)}>{advancing ? 'Advancing...' : 'Next Day'}</Button>
+              <Button variant="secondary" disabled={waiting} onClick={() => void advanceDay(7)}>Next Week</Button>
+            </>
+          )}
+          <NotificationBell />
+          <button onClick={() => { clearGame(); navigate('/setup'); }} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm">Exit</button>
+        </div>
+      </div>
+    </header>
+  );
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid gap-4 lg:grid-cols-3">
+  return (
+    <PageShell header={header} mainClassName="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
           {error && <p role="alert" className="rounded border border-red-800 bg-red-900/30 p-3 text-sm text-red-300">{error}</p>}
           {said && <p role="status" className="rounded border border-gray-800 bg-panel p-3 text-sm text-gray-200">{said}</p>}
           {me && (
             <>
               <section aria-labelledby="clients" className={box}>
-                <h2 id="clients" className="text-white font-medium">Your clients ({me.clients.length} of {me.room})</h2>
+                <h2 id="clients" className="heading-display text-white font-medium">Your clients ({me.clients.length} of {me.room})</h2>
                 {me.clients.length === 0 && me.waiting.length === 0
                   ? <EmptyState title="Nobody yet">Make an offer below. Smaller names say yes sooner, and a client who wins a title makes your name.</EmptyState>
                   : <ul className="space-y-2">{me.clients.map(c => <Client key={c.id} client={c} worldId={worldId} busy={waiting} run={run} />)}</ul>}
@@ -191,13 +199,13 @@ export default function ManagerDashboard() {
               <Prospects worldId={worldId} me={me} busy={waiting} run={run} />
             </>
           )}
-          <Boundary name="live feed"><LiveFeed events={eventLog} connected={connected} /></Boundary>
+          <Boundary name="live feed"><LiveFeed eventStore={eventStore} connected={connected} /></Boundary>
         </div>
 
         <div className="space-y-4">
           {me && (
             <section aria-labelledby="you" className={box}>
-              <h2 id="you" className="text-white font-medium">You</h2>
+              <h2 id="you" className="heading-display text-white font-medium">You</h2>
               <p className="text-sm text-gray-300">Name in the business: {me.standing} of 100. Earned so far: {money(me.earned)}.</p>
               <ul className="space-y-2">
                 {me.lesson.skills.map(skill => (
@@ -216,7 +224,7 @@ export default function ManagerDashboard() {
           )}
           {me && me.log.length > 0 && (
             <section aria-labelledby="lately" className={box}>
-              <h2 id="lately" className="text-white font-medium">Lately</h2>
+              <h2 id="lately" className="heading-display text-white font-medium">Lately</h2>
               <ul className="space-y-1 text-sm text-gray-300">
                 {me.log.slice(0, 10).map((l, i) => <li key={i}><span className="text-xs text-gray-500">{l.date}</span> {l.text}</li>)}
               </ul>
@@ -228,7 +236,6 @@ export default function ManagerDashboard() {
           <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
           <Button variant="outline" className="w-full" onClick={() => navigate('/shows')}>Shows and results</Button>
         </div>
-      </main>
-    </div>
+    </PageShell>
   );
 }

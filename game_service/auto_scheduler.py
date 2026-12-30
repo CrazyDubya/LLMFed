@@ -6,7 +6,6 @@ Each interval it advances every active world by one game day,
 then broadcasts results to connected WebSocket clients.
 """
 
-import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Optional
@@ -14,6 +13,12 @@ from typing import Dict, Optional
 from sqlalchemy.orm import Session
 
 from agent_service.database import SessionLocal
+from game_service.background_worker import (
+    DEFAULT_POLL_SECONDS,
+    PollingWorker,
+    clamp_interval,
+    run_world_ticks_and_publish,
+)
 from models.game_models import WorldDB
 
 logger = logging.getLogger(__name__)
@@ -23,17 +28,22 @@ class AutoScheduler:
     """Background scheduler that auto-ticks game worlds."""
 
     def __init__(self):
-        self._task: Optional[asyncio.Task] = None
-        self._running = False
-        self._interval_seconds: float = 60.0  # default: 1 game-day per 60 real seconds
+        self._interval_seconds: float = DEFAULT_POLL_SECONDS  # default: 1 game-day per 60 real seconds
         self._paused_worlds: set[str] = set()
         self._tick_count: int = 0
         self._last_tick_at: Optional[str] = None
         self._errors: list[str] = []
+        self._worker = PollingWorker(
+            name="auto_scheduler",
+            step=self._run_tick_step,
+            interval=lambda: self._interval_seconds,
+            sleep_first=False,
+            on_error=self._record_tick_error,
+        )
 
     @property
     def is_running(self) -> bool:
-        return self._running and self._task is not None and not self._task.done()
+        return self._worker.is_running
 
     def status(self) -> dict:
         return {
@@ -51,26 +61,18 @@ class AutoScheduler:
             logger.warning("AutoScheduler already running")
             return
         if interval_seconds is not None:
-            self._interval_seconds = max(10.0, interval_seconds)  # floor: 10s
-        self._running = True
-        self._task = asyncio.create_task(self._loop())
+            self._interval_seconds = clamp_interval(interval_seconds)
+        self._worker.start()
         logger.info("AutoScheduler started (interval=%ss)", self._interval_seconds)
 
     async def stop(self):
         """Stop the auto-ticker loop."""
-        self._running = False
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        self._task = None
+        await self._worker.stop()
         logger.info("AutoScheduler stopped")
 
     def set_interval(self, seconds: float):
         """Change tick interval (minimum 10 seconds)."""
-        self._interval_seconds = max(10.0, seconds)
+        self._interval_seconds = clamp_interval(seconds)
 
     def pause_world(self, world_id: str):
         self._paused_worlds.add(world_id)
@@ -78,38 +80,24 @@ class AutoScheduler:
     def resume_world(self, world_id: str):
         self._paused_worlds.discard(world_id)
 
-    # ----- internal loop -----
+    # ----- internal loop hooks -----
 
-    async def _loop(self):
-        """Main ticker loop - advances all active worlds each interval."""
-        while self._running:
-            try:
-                await self._tick_all_worlds()
-                self._tick_count += 1
-                self._last_tick_at = datetime.now(timezone.utc).isoformat()
-            except Exception as e:
-                msg = f"Scheduler tick error: {e}"
-                logger.error(msg, exc_info=True)
-                self._errors.append(msg)
-                if len(self._errors) > 50:
-                    self._errors = self._errors[-25:]
+    async def _run_tick_step(self):
+        """Execute one scheduled tick cycle and update metadata."""
+        await self._tick_all_worlds()
+        self._tick_count += 1
+        self._last_tick_at = datetime.now(timezone.utc).isoformat()
 
-            try:
-                await asyncio.sleep(self._interval_seconds)
-            except asyncio.CancelledError:
-                break
+    def _record_tick_error(self, exc: Exception) -> None:
+        msg = f"Scheduler tick error: {exc}"
+        logger.error(msg, exc_info=True)
+        self._errors.append(msg)
+        if len(self._errors) > 50:
+            self._errors = self._errors[-25:]
 
     async def _tick_all_worlds(self):
         """Advance every non-paused world by one game day and broadcast."""
-        # Import here to avoid circular imports at module level
-        from api_gateway import websocket_hub
-
-        # Run DB work in a thread so we don't block the event loop
-        loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(None, self._tick_worlds_sync)
-
-        for world_id, result in results.items():
-            await websocket_hub.publish_tick(world_id, result, auto=True)
+        await run_world_ticks_and_publish(self._tick_worlds_sync)
 
     def _tick_worlds_sync(self) -> Dict[str, dict]:
         """Synchronous DB work: tick each world and return results."""

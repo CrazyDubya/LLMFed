@@ -1,7 +1,10 @@
-import { lazy, useState } from 'react';
+import { SectionHeading } from '../components/ui';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from "../components/ui";
+import { lazy, useCallback, useMemo, useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { api } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import AdvanceJobControl from '../components/AdvanceJobControl';
@@ -17,9 +20,9 @@ import NeedsYouPanel from '../components/NeedsYouPanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
 import ShowsList from './promoter-tabs/ShowsList';
-import ReignHistory from './promoter-tabs/ReignHistory';
+import TitlesTab from './promoter-tabs/TitlesTab';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
-import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { Button, StatusBanner, AlignmentBadge, Boundary, CheckboxList, HeatBar, PageShell, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -28,8 +31,14 @@ import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
 import Face from '../components/Face';
 import WrestlerLink from '../components/WrestlerLink';
+import FeudLink from '../components/FeudLink';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
 import InjuryStatus from '../components/InjuryStatus';
+import StorylineEditForm from '../components/StorylineEditForm';
+import StorylineResolveForm from '../components/StorylineResolveForm';
+import { STORYLINE_TYPE_OPTIONS, formatStorylineType } from '../utils/storylines';
 import type { Injury, StatRange } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 // Panels on the other tabs are fetched when their tab is first opened.
 const LiveFeed = lazy(() => import('../components/LiveFeed'));
@@ -113,6 +122,7 @@ const RenewalsPanel = lazy(() => import('../components/RenewalsPanel'));
 const DealsPanel = lazy(() => import('../components/DealsPanel'));
 const LockerRoomTab = lazy(() => import('./promoter-tabs/LockerRoomTab'));
 const CreativeTab = lazy(() => import('./promoter-tabs/CreativeTab'));
+const AnalyticsTab = lazy(() => import('./promoter-tabs/AnalyticsTab'));
 const PromoBattlePanel = lazy(() => import('../components/PromoBattlePanel'));
 const HistoryPanel = lazy(() => import('../components/HistoryPanel'));
 
@@ -127,6 +137,12 @@ export type { TabKey } from './promoterScreens';
 export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
   const navigate = useNavigate();
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
+
+  const { screen } = useParams<{ screen?: string }>();
+  const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
+  const setTab = useCallback((next: TabKey) => navigate(tabPath(next)), [navigate]);
 
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
@@ -134,22 +150,24 @@ export default function PromoterDashboard() {
     audience, retryAudience, loadOlderAudience,
     advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
-    onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, scoutProspect, retryScoutingBoard,
+    onTick, onShowCompleted, onReconnect, onAdvance, setBackgroundAdvancing,
+    loadData, refreshStorylines, refreshStables, refreshRelationships, refreshShows, refreshTalentMarket,
+    advanceDay, signWrestler, dissolveStable, setProspectStar, scoutProspect, retryScoutingBoard,
     makeTalentOffer,
-  } = usePromoterData(worldId, federationId);
+  } = usePromoterData(worldId, federationId, tab);
   // Panels that follow the date wait for it, so they load once.
   const wait = !dayRead;
   const form = useFederationForm(wait ? null : federationId, today);
   const prospects = scoutingBoard?.entries;
-  const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
+  const starredIds = useMemo(
+    () => new Set(prospects?.map(prospect => prospect.wrestler_id)),
+    [prospects],
+  );
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
-  const { screen } = useParams<{ screen?: string }>();
-  const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
-  const setTab = (next: TabKey) => navigate(tabPath(next));
+  useDocumentTitle(TAB_LABELS[tab], federation?.name?.trim() || "Promoter");
   // In a shared world only the host (or a ready check) moves the day on.
   const { turn, setTurn } = useTurnStatus(wait ? null : worldId, today);
   const canAdvance = !turn?.shared || turn.can_advance;
@@ -176,9 +194,13 @@ export default function PromoterDashboard() {
   const [showManagerForm, setShowManagerForm] = useState(false);
   const [showAssignForm, setShowAssignForm] = useState(false);
   const [showStorylineForm, setShowStorylineForm] = useState(false);
+  const [editingStorylineId, setEditingStorylineId] = useState<string | null>(null);
+  const [resolvingStorylineId, setResolvingStorylineId] = useState<string | null>(null);
+  const [storylineActionPending, setStorylineActionPending] = useState<string | null>(null);
   const [formData, setFormData] = useState<any>({});
 
-  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+  const { connected: wsConnected, eventLog, eventStore } = useWorldSocket(worldId, {
+    onMessage: onAdvance,
     onTick,
     onShowCompleted,
     onReconnect,
@@ -190,16 +212,30 @@ export default function PromoterDashboard() {
   };
 
   // Build lookup maps for roster enrichment
-  const stableMemberMap: Record<string, { stableName: string; role: string }> = {};
-  for (const s of stables) {
-    for (const m of (s.members || [])) {
-      stableMemberMap[m.wrestler_id] = { stableName: s.name, role: m.role };
+  const stableMemberMap = useMemo(() => {
+    const map: Record<string, { stableName: string; role: string }> = {};
+    for (const s of stables) {
+      for (const m of (s.members || [])) {
+        map[m.wrestler_id] = { stableName: s.name, role: m.role };
+      }
     }
-  }
-  const managerMap: Record<string, string> = {};
-  for (const b of managerBonds) {
-    managerMap[b.client_wrestler_id] = b.manager_name;
-  }
+    return map;
+  }, [stables]);
+  const managerMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const b of managerBonds) {
+      map[b.client_wrestler_id] = b.manager_name;
+    }
+    return map;
+  }, [managerBonds]);
+  const promoBattleSpeakers = useMemo(
+    () => roster.map(w => ({ id: w.id, name: w.name })),
+    [roster],
+  );
+  const storylineWrestlerOptions = useMemo(
+    () => roster.map(w => ({ value: w.id, label: `${w.name} (${w.alignment})` })),
+    [roster],
+  );
 
   if (screen && !tabFromSlug(screen)) {
     return <Navigate to="/promoter" replace />;
@@ -209,7 +245,11 @@ export default function PromoterDashboard() {
     return <Boundary name="job market"><BetweenJobs worldId={worldId} onExit={exitGame} /></Boundary>;
   }
   if (!worldId || !federationId) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
 
   const header = (
@@ -228,7 +268,7 @@ export default function PromoterDashboard() {
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
             <WorldSearch worldId={worldId} />
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
-              Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
+              Budget: {formatDollars(budget)}
             </span>
             {!canAdvance && (
               <Link to={tabPath('world')} className="text-sm text-amber-300 underline-offset-2 hover:underline">
@@ -237,13 +277,13 @@ export default function PromoterDashboard() {
             )}
             {canAdvance && (
               <>
-                <button
+                <Button
+                  variant="primary"
                   onClick={() => advanceDay(1)}
                   disabled={dayActionPending}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
                 >
                   {advancing ? 'Advancing...' : 'Next Day'}
-                </button>
+                </Button>
                 <button
                   onClick={() => advanceDay(7)}
                   disabled={dayActionPending}
@@ -251,7 +291,7 @@ export default function PromoterDashboard() {
                 >
                   Next Week
                 </button>
-                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
+                <AdvanceJobControl worldId={worldId} eventStore={eventStore} wsConnected={wsConnected} disabled={dayActionPending} onRunningChange={setBackgroundAdvancing} />
               </>
             )}
             <NotificationBell />
@@ -266,6 +306,7 @@ export default function PromoterDashboard() {
       tab={tab}
       header={header}
       groupBadge={{ roster: pendingRequests }}
+      onAction={action => { if (action === 'dreammatch') setDreaming(true); }}
       renderLabel={t => (
         <>
           {TAB_LABELS[t]}
@@ -283,9 +324,9 @@ export default function PromoterDashboard() {
 
       {error && (
         <div className="max-w-7xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
-          </div>
+          <StatusBanner tone="error" onDismiss={() => setError('')}>
+            {error}
+          </StatusBanner>
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
@@ -334,7 +375,7 @@ export default function PromoterDashboard() {
               storylines={storylines}
               stableMemberMap={stableMemberMap}
               managerMap={managerMap}
-              loadData={loadData}
+              loadData={refreshStorylines}
               setError={setError}
               setShowStableForm={setShowStableForm}
               setShowManagerForm={setShowManagerForm}
@@ -349,63 +390,63 @@ export default function PromoterDashboard() {
         {/* ========== ROSTER TAB ========== */}
         {tab === 'roster' && (
           <div role="region" aria-label="Roster" className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-surface">
+            <DataTable aria-label="Roster" className="text-sm">
+              <TableHead className="bg-surface">
                 <tr className="text-gray-400">
-                  <th className="text-left p-3">Name</th>
-                  <th className="text-left p-3">Alignment</th>
-                  <th className="text-left p-3">Faction</th>
-                  <th className="text-left p-3">Manager</th>
-                  <th className="text-center p-3">Popularity</th>
-                  <th className="text-center p-3">Condition</th>
-                  <th className="text-center p-3">Status</th>
+                  <ColHeader className="p-3">Name</ColHeader>
+                  <ColHeader className="p-3">Alignment</ColHeader>
+                  <ColHeader className="p-3">Faction</ColHeader>
+                  <ColHeader className="p-3">Manager</ColHeader>
+                  <ColHeader align="center" className="p-3">Popularity</ColHeader>
+                  <ColHeader align="center" className="p-3">Condition</ColHeader>
+                  <ColHeader align="center" className="p-3">Status</ColHeader>
                 </tr>
-              </thead>
-              <tbody>
+              </TableHead>
+              <TableBody>
                 {roster.map(w => {
                   const faction = stableMemberMap[w.id];
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white">
+                      <RowHeader className="p-3 text-white">
                         <div className="flex items-center gap-2">
                           {w.portrait && <Face who={w.portrait} size={32} />}
                           <div><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></div>
                         </div>
-                      </td>
-                      <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                      <td className="p-3">
+                      </RowHeader>
+                      <TableCell className="p-3"><AlignmentBadge alignment={w.alignment} /></TableCell>
+                      <TableCell className="p-3">
                         {faction ? (
                           <span className="text-xs text-purple-300">
                             {faction.stableName} <RoleBadge role={faction.role} />
                           </span>
                         ) : <span className="text-xs text-gray-500">--</span>}
-                      </td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell className="p-3">
                         {mgr ? <span className="text-xs text-cyan-300">{mgr}</span> : <span className="text-xs text-gray-500">--</span>}
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <div className="w-16 mx-auto bg-gray-800 rounded-full h-2">
                           <div className="bg-amber-500 h-2 rounded-full" style={{ width: `${w.popularity}%` }} />
                         </div>
                         <span className="text-xs text-gray-400">{w.popularity}</span>
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <span className={w.condition > 70 ? 'text-green-400' : w.condition > 40 ? 'text-yellow-400' : 'text-red-400'}>
                           {w.condition}%
                         </span>
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <InjuryStatus federationId={federationId} wrestler={w} roster={roster} onChanged={loadData} onError={setError} />
-                      </td>
+                      </TableCell>
                     </tr>
                   );
                 })}
                 {roster.length === 0 && (
-                  <tr><td colSpan={7} className="p-8 text-center text-gray-500">No wrestlers on roster. Sign some free agents!</td></tr>
+                  <tr><TableCell colSpan={7} align="center" className="p-8 text-gray-500">No wrestlers on roster. Sign some free agents!</TableCell></tr>
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </DataTable>
           </div>
         )}
         {tab === 'roster' && federationId && (
@@ -426,7 +467,7 @@ export default function PromoterDashboard() {
         {tab === 'freeagents' && (
           <div className="space-y-4">
             <section aria-labelledby="scouting-shortlist-heading" className="bg-panel rounded-lg border border-gray-800 p-4">
-              <h2 id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</h2>
+              <SectionHeading as="h2" variant="display" id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</SectionHeading>
               <p className="mt-1 text-sm text-gray-400">Star free agents to watch. This list is shared by your federation.</p>
               {scoutingBoard?.loadError && (
                 <p role="alert" className="mt-3 text-sm text-red-400">
@@ -441,7 +482,7 @@ export default function PromoterDashboard() {
                   {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name, report }) => (
                     <li key={wrestler_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                       <div>
-                        <p className="text-white">{wrestler_name}</p>
+                        <p className="text-white"><WrestlerLink id={wrestler_id} name={wrestler_name} /></p>
                         {status === 'free_agent' ? <p className="text-green-300">Free agent</p> : (
                           <p className="text-amber-300">
                             Unavailable · {status === 'inactive' ? 'Inactive' : `Signed by ${signed_federation_name}`}
@@ -484,28 +525,28 @@ export default function PromoterDashboard() {
               )}
             </section>
             <div className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-surface">
+              <DataTable aria-label="Free agents" className="text-sm">
+                <TableHead className="bg-surface">
                   <tr className="text-gray-400">
-                    <th className="text-left p-2 sm:p-3">Name</th>
-                    <th className="text-left p-2 sm:p-3">Alignment</th>
-                    <th className="text-center p-2 sm:p-3">Popularity</th>
-                    <th className="hidden text-center p-3 sm:table-cell">Condition</th>
-                    <th className="text-center p-2 sm:p-3">Weekly pay</th>
-                    <th className="text-center p-2 sm:p-3">Action</th>
+                    <ColHeader className="p-2 sm:p-3">Name</ColHeader>
+                    <ColHeader className="p-2 sm:p-3">Alignment</ColHeader>
+                    <ColHeader align="center" className="p-2 sm:p-3">Popularity</ColHeader>
+                    <ColHeader align="center" className="hidden p-3 sm:table-cell">Condition</ColHeader>
+                    <ColHeader align="center" className="p-2 sm:p-3">Weekly pay</ColHeader>
+                    <ColHeader align="center" className="p-2 sm:p-3">Action</ColHeader>
                   </tr>
-                </thead>
-                <tbody>
+                </TableHead>
+                <TableBody>
                   {freeAgents.map(w => {
                     const starred = starredIds.has(w.id);
                     return (
                       <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                        <td className="p-2 text-white sm:p-3"><WrestlerLink id={w.id} name={w.name} /></td>
-                        <td className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                        <td className="p-2 text-center text-gray-300 sm:p-3">{w.popularity}</td>
-                        <td className="hidden p-3 text-center text-gray-300 sm:table-cell">{w.condition}%</td>
-                        <td className="p-2 text-center text-gray-300 sm:p-3">{w.asking_price == null ? '' : `$${Math.round(w.asking_price).toLocaleString('en-US')}`}</td>
-                        <td className="p-2 text-center whitespace-nowrap sm:p-3">
+                        <RowHeader className="p-2 text-white sm:p-3"><WrestlerLink id={w.id} name={w.name} /></RowHeader>
+                        <TableCell className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></TableCell>
+                        <TableCell align="center" className="p-2 text-gray-300 sm:p-3">{w.popularity}</TableCell>
+                        <TableCell align="center" className="hidden p-3 text-gray-300 sm:table-cell">{w.condition}%</TableCell>
+                        <TableCell align="center" className="p-2 text-gray-300 sm:p-3">{w.asking_price == null ? '' : `$${Math.round(w.asking_price).toLocaleString('en-US')}`}</TableCell>
+                        <TableCell align="center" className="p-2 whitespace-nowrap sm:p-3">
                           <button
                             type="button"
                             onClick={() => setProspectStar(w.id, !starred)}
@@ -517,15 +558,15 @@ export default function PromoterDashboard() {
                             {starred ? '★' : '☆'}
                           </button>
                           <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
-                        </td>
+                        </TableCell>
                       </tr>
                     );
                   })}
                   {freeAgents.length === 0 && (
-                    <tr><td colSpan={6} className="p-8 text-center text-gray-500">No free agents available</td></tr>
+                    <tr><TableCell colSpan={6} align="center" className="p-8 text-gray-500">No free agents available</TableCell></tr>
                   )}
-                </tbody>
-              </table>
+                </TableBody>
+              </DataTable>
             </div>
           </div>
         )}
@@ -543,7 +584,7 @@ export default function PromoterDashboard() {
             <Boundary name="promo battle" wait={wait}>
               <PromoBattlePanel
                 worldId={worldId}
-                speakers={roster.map(w => ({ id: w.id, name: w.name }))}
+                speakers={promoBattleSpeakers}
                 dayKey={today}
               />
             </Boundary>
@@ -557,7 +598,7 @@ export default function PromoterDashboard() {
               budget={budget}
               busy={dayActionPending}
               onSubmit={makeTalentOffer}
-              onRetry={loadData}
+              onRetry={refreshTalentMarket}
             />
           </Boundary>
         )}
@@ -576,36 +617,28 @@ export default function PromoterDashboard() {
               currentDate={worldData?.current_game_date || '2026-01-01'}
               defaultName={`${federation?.short_name || 'My'} Live Event`}
               defaultVenue={`${federation?.home_region || 'Local'} Arena`}
-              refreshShows={loadData} />
+              refreshShows={refreshShows} />
           </Boundary>
         )}
 
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {federationId && <Boundary name="rankings" wait={wait}><RankingsPanel federationId={federationId} dayKey={today} /></Boundary>}
             {federationId && <Boundary name="tag rankings" wait={wait}><TagRankingsPanel federationId={federationId} dayKey={today} /></Boundary>}
             {federationId && <Boundary name="team names" wait={wait}><TeamNamesPanel federationId={federationId} dayKey={today} /></Boundary>}
             {federationId && <Boundary name="briefcase" wait={wait}><BriefcasePanel federationId={federationId} dayKey={today} /></Boundary>}
-            {championships.map(c => (
-              <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
-                <h3 className="text-amber-400 font-medium">{c.name}</h3>
-                <p className="mt-1 text-sm text-gray-400">
-                  {c.current_holder_id ? (
-                    <>Champion: <span className="font-medium text-gray-100">{c.holderName ?? 'Unknown'}</span></>
-                  ) : 'Vacant'}
-                </p>
-                <p className="mt-1 text-sm text-gray-400">
-                  Prestige: {c.prestige}{c.prestige_label ? ` (${c.prestige_label})` : ''} | Defenses: {c.defenses}
-                </p>
-                <ReignHistory
-                  championshipId={c.id}
-                  titleName={c.name}
-                  refreshKey={`${c.current_holder_id ?? ''}:${c.defenses}`}
+            {federationId && (
+              <Boundary name="titles" wait={wait}>
+                <TitlesTab
+                  federationId={federationId}
+                  championships={championships}
+                  roster={roster}
+                  dayKey={today}
+                  onChanged={loadData}
                 />
-              </div>
-            ))}
-            {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}
+              </Boundary>
+            )}
             {federationId && <Boundary name="retired titles" wait={wait}><RetiredTitlesPanel federationId={federationId} refreshKey={today} onRevived={loadData} /></Boundary>}
           </div>
         )}
@@ -627,7 +660,7 @@ export default function PromoterDashboard() {
             {federationId && <Boundary name="feud template"><FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} /></Boundary>}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
-                <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
+                <SectionHeading as="h2" variant="panel" className="text-amber-300 font-semibold mb-4">Start New Storyline</SectionHeading>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                   <div>
                     <label htmlFor="storyline-name" className="text-xs text-gray-400 block mb-1">Name (optional)</label>
@@ -645,20 +678,16 @@ export default function PromoterDashboard() {
                       value={formData.sl_type || 'feud'}
                       onChange={e => setFormData({ ...formData, sl_type: e.target.value })}
                     >
-                      <option value="feud">Feud</option>
-                      <option value="betrayal">Betrayal</option>
-                      <option value="alliance">Alliance</option>
-                      <option value="title_chase">Title Chase</option>
-                      <option value="faction_war">Faction War</option>
-                      <option value="power_struggle">Power Struggle</option>
-                      <option value="manager_betrayal">Manager Betrayal</option>
+                      {STORYLINE_TYPE_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </select>
                   </div>
                 </div>
                 <div className="mb-4">
                   <CheckboxList
                     legend="Wrestlers (pick 2 or more)"
-                    options={roster.map(w => ({ value: w.id, label: `${w.name} (${w.alignment})` }))}
+                    options={storylineWrestlerOptions}
                     value={formData.sl_wrestlers || []}
                     onChange={ids => setFormData({ ...formData, sl_wrestlers: ids })}
                     emptyText="Sign some wrestlers first."
@@ -673,7 +702,8 @@ export default function PromoterDashboard() {
                     onChange={e => setFormData({ ...formData, sl_desc: e.target.value })}
                   />
                 </div>
-                <button
+                <Button
+                  variant="primary"
                   onClick={async () => {
                     if (!worldId || !formData.sl_wrestlers || formData.sl_wrestlers.length < 2) {
                       setError('Select at least 2 wrestlers'); return;
@@ -687,25 +717,31 @@ export default function PromoterDashboard() {
                       });
                       setShowStorylineForm(false);
                       setFormData({});
-                      await loadData();
+                      await refreshStorylines();
                     } catch (err) { setError(getErrorMessage(err)); }
                   }}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded text-sm font-medium"
-                >Create Storyline</button>
+                >Create Storyline</Button>
               </div>
             )}
 
-            {storylines.map(sl => (
+            {storylines.map(sl => {
+              const isBusy = storylineActionPending === sl.id;
+              return (
               <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-white font-medium">{sl.name}</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
+                    <FeudLink id={sl.id} name={sl.name} />
+                    <Link to={`/feuds/${sl.id}`} className="text-xs text-amber-400 hover:text-amber-300 hover:underline">
+                      Feud Page
+                    </Link>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
                       sl.storyline_type === 'power_struggle' ? 'bg-orange-900/50 text-orange-300' :
                       sl.storyline_type === 'manager_betrayal' ? 'bg-cyan-900/50 text-cyan-300' :
                       'bg-gray-700 text-gray-300'
-                    }`}>{sl.storyline_type.replace(/_/g, ' ')}</span>
+                    }`}>{formatStorylineType(sl.storyline_type)}</span>
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
                       sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
@@ -716,9 +752,12 @@ export default function PromoterDashboard() {
                   </div>
                 </div>
                 {sl.description && <p className="text-sm text-gray-300 mb-2">{sl.description}</p>}
-                {sl.status === 'resolved' && sl.resolution && (
+                {sl.status !== 'resolved' && sl.planned_blowoff && (
+                  <p className="text-xs text-gray-400 mb-2">Planned blowoff: {sl.planned_blowoff}</p>
+                )}
+                {sl.status === 'resolved' && (sl.resolution || sl.end_date) && (
                   <p className="text-sm text-amber-300 mb-2" data-testid="storyline-resolution">
-                    Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution}
+                    Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution || 'Resolved'}
                     {sl.blowoff?.loser_protected ? ' (the loser kept their standing after a great match)' : ''}
                   </p>
                 )}
@@ -740,15 +779,129 @@ export default function PromoterDashboard() {
                 {sl.participants && sl.participants.length > 0 && (
                   <div className="mt-2 flex gap-2 flex-wrap">
                     {sl.participants.map((p: any, i: number) => (
-                      <span key={i} className="flex items-center gap-1">
-                        <span className="text-xs text-white">{p.wrestler_name || 'Unknown'}</span>
+                      <span key={p.wrestler_id ?? i} className="flex items-center gap-1">
+                        {p.wrestler_id ? (
+                          <WrestlerLink id={p.wrestler_id} name={p.wrestler_name || 'Unknown'} className="text-xs text-white" />
+                        ) : (
+                          <span className="text-xs text-white">{p.wrestler_name || 'Unknown'}</span>
+                        )}
                         <RoleBadge role={p.role} />
                       </span>
                     ))}
                   </div>
                 )}
+                {sl.status !== 'resolved' && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setStorylineActionPending(sl.id);
+                        try {
+                          await api.advanceStoryline(sl.id, { heat_boost: 10 });
+                          await loadData();
+                        } catch (err) { setError(getErrorMessage(err)); }
+                        finally { setStorylineActionPending(null); }
+                      }}
+                      className="px-2.5 py-1 text-xs bg-amber-800 hover:bg-amber-700 disabled:bg-gray-700 text-amber-100 rounded"
+                      title="Boost heat +10"
+                    >+Heat</button>
+                    {sl.status === 'brewing' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setStorylineActionPending(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'active' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setStorylineActionPending(null); }
+                        }}
+                        className="px-2.5 py-1 text-xs bg-green-800 hover:bg-green-700 disabled:bg-gray-700 text-green-100 rounded"
+                      >Activate</button>
+                    )}
+                    {sl.status === 'active' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setStorylineActionPending(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'climax' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setStorylineActionPending(null); }
+                        }}
+                        className="px-2.5 py-1 text-xs bg-red-800 hover:bg-red-700 disabled:bg-gray-700 text-red-100 rounded"
+                      >Climax</button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setEditingStorylineId(null);
+                        setResolvingStorylineId(resolvingStorylineId === sl.id ? null : sl.id);
+                      }}
+                      className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-amber-200 rounded"
+                    >Resolve</button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setResolvingStorylineId(null);
+                        setEditingStorylineId(editingStorylineId === sl.id ? null : sl.id);
+                      }}
+                      className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-gray-100 rounded"
+                    >{editingStorylineId === sl.id ? 'Close Edit' : 'Edit'}</button>
+                  </div>
+                )}
+                {resolvingStorylineId === sl.id && sl.status !== 'resolved' && (
+                  <StorylineResolveForm
+                    storylineName={sl.name}
+                    initialNote={sl.planned_blowoff}
+                    saving={isBusy}
+                    onCancel={() => setResolvingStorylineId(null)}
+                    onConfirm={async (resolution) => {
+                      setStorylineActionPending(sl.id);
+                      try {
+                        await api.advanceStoryline(sl.id, {
+                          status: 'resolved',
+                          ...(resolution ? { resolution } : {}),
+                        });
+                        setResolvingStorylineId(null);
+                        await loadData();
+                      } catch (err) { setError(getErrorMessage(err)); }
+                      finally { setStorylineActionPending(null); }
+                    }}
+                  />
+                )}
+                {editingStorylineId === sl.id && sl.status !== 'resolved' && (
+                  <StorylineEditForm
+                    initial={{
+                      name: sl.name,
+                      storyline_type: sl.storyline_type,
+                      description: sl.description,
+                      planned_blowoff: sl.planned_blowoff,
+                      participants: sl.participants || [],
+                    }}
+                    roster={roster}
+                    saving={isBusy}
+                    onCancel={() => setEditingStorylineId(null)}
+                    onSave={async (payload) => {
+                      setStorylineActionPending(sl.id);
+                      try {
+                        await api.advanceStoryline(sl.id, payload);
+                        setEditingStorylineId(null);
+                        await loadData();
+                      } catch (err) { setError(getErrorMessage(err)); }
+                      finally { setStorylineActionPending(null); }
+                    }}
+                  />
+                )}
               </div>
-            ))}
+              );
+            })}
             {storylines.length === 0 && (
               <div className="text-center text-gray-500 py-8">No storylines yet. Advance time for feuds to develop!</div>
             )}
@@ -769,7 +922,7 @@ export default function PromoterDashboard() {
               setShowStableForm={setShowStableForm}
               formData={formData}
               setFormData={setFormData}
-              loadData={loadData}
+              loadData={refreshStables}
               dayActionPending={dayActionPending}
               dissolveStable={dissolveStable}
               setError={setError}
@@ -793,7 +946,7 @@ export default function PromoterDashboard() {
               setShowAssignForm={setShowAssignForm}
               formData={formData}
               setFormData={setFormData}
-              loadData={loadData}
+              loadData={refreshRelationships}
               setError={setError}
             />
           </Boundary>
@@ -814,7 +967,7 @@ export default function PromoterDashboard() {
 
         {tab === 'franchise' && federationId && (
           <div className="space-y-4">
-            <Boundary name="season skips" wait={wait}><SeasonSkipPanel worldId={worldId} dayKey={today} /></Boundary>
+            <Boundary name="season skips" wait={wait}><SeasonSkipPanel worldId={worldId} dayKey={today} events={eventLog} /></Boundary>
             <Boundary name="franchise" wait={wait}><FranchisePanel key={federationId} federationId={federationId} dayKey={today} /></Boundary>
           </div>
         )}
@@ -860,6 +1013,18 @@ export default function PromoterDashboard() {
           </Boundary>
         )}
 
+        {tab === 'analytics' && (
+          <Boundary name="analytics">
+            <AnalyticsTab
+              worldId={worldId}
+              federationId={federationId}
+              federationName={federation?.name}
+              dayKey={worldData?.current_game_date}
+              roster={roster}
+            />
+          </Boundary>
+        )}
+
         {/* ========== WORLD: the shared world, once, instead of under every screen ========== */}
         {tab === 'world' && (
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
@@ -871,7 +1036,7 @@ export default function PromoterDashboard() {
               <Boundary name="fantasy teams" wait={wait}><FantasyPanel worldId={worldId} dayKey={today} /></Boundary>
               <Boundary name="season" wait={wait}><SeasonPanel worldId={worldId} dayKey={today} /></Boundary>
               <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
-              <Boundary name="multiplayer" wait={wait}><MultiplayerPanel worldId={worldId} dayKey={today} onTurnChange={setTurn} /></Boundary>
+              <Boundary name="multiplayer" wait={wait}><MultiplayerPanel worldId={worldId} dayKey={today} turn={turn} onTurnChange={setTurn} /></Boundary>
               {worldData?.is_multiplayer && <Boundary name="hot seat"><HotSeatPanel worldId={worldId} /></Boundary>}
               <Boundary name="group chat"><ChatChannelPanel worldId={worldId} /></Boundary>
               <Boundary name="league" wait={wait}><LeaguePanel worldId={worldId} dayKey={today} /></Boundary>
@@ -888,7 +1053,7 @@ export default function PromoterDashboard() {
               {federationId && <Boundary name="show scouts" wait={wait}><ShowScoutPanel federationId={federationId} dayKey={today} /></Boundary>}
               <Boundary name="rivals" wait={wait}><RivalsPanel worldId={worldId} dayKey={today} /></Boundary>
               <Boundary name="promotion war" wait={wait}><PromotionWarPanel worldId={worldId} dayKey={today} /></Boundary>
-              <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
+              <Boundary name="live feed"><LiveFeed eventStore={eventStore} connected={wsConnected} /></Boundary>
             </div>
             <div className="space-y-4">
               <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
@@ -905,6 +1070,7 @@ export default function PromoterDashboard() {
           </div>
         )}
       </div>
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
     </PromoterShell>
   );
 }

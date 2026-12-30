@@ -26,17 +26,20 @@ make public news when they happen. Everything rolls from the world seed.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import random
-from datetime import date, timedelta
+from datetime import date
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from game_service import booker_style_service as booker_styles, lookups
-from game_service import llm_policy, rng
+from game_service import llm_client, llm_policy, rng
+from game_service.ticker_query_helpers import get_federation_roster
+from game_service.dates import days_after
 from models.core_models import PlayerDB
 from models.game_models import (
-    ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
+    GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
     ShowDB, WorldDB, WorldNewsDB,
 )
 from models.ids import stable_key
@@ -133,10 +136,6 @@ TEMPLATES: Dict[str, List[str]] = {
 }
 
 
-def _days_after(day: str, n: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
-
-
 def _clamp(v: float, lo: int = -100, hi: int = 100) -> int:
     return int(max(lo, min(hi, round(v))))
 
@@ -211,7 +210,7 @@ def _grudge(st: RivalStandingDB, day: str, reason: str, weight: int) -> None:
 
 
 def _fresh_grudge(st: RivalStandingDB, day: str) -> bool:
-    since = _days_after(day, -FRESH_GRUDGE_DAYS)
+    since = days_after(day, -FRESH_GRUDGE_DAYS)
     return any(g["date"] >= since for g in st.grudges or [])
 
 
@@ -257,7 +256,7 @@ def _last_talk(db: Session, rival_id: str, player_id: str) -> Optional[RivalTalk
 
 def next_talk_date(db: Session, rival_id: str, player_id: str) -> Optional[str]:
     last = _last_talk(db, rival_id, player_id)
-    return _days_after(last.game_date, TALK_COOLDOWN_DAYS) if last else None
+    return days_after(last.game_date, TALK_COOLDOWN_DAYS) if last else None
 
 
 def _system_prompt(person: RivalPromoterDB, fed: GameFederationDB) -> str:
@@ -284,14 +283,11 @@ def _reply_prompt(player_fed: GameFederationDB, approach: str, words: Optional[s
 
 def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFederationDB, approach: str,
            words: Optional[str], outcome: str, meaning: str, grudges: List[dict]) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
-
     fallback = random.choice(TEMPLATES[outcome])
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    reply = _llm_call(_system_prompt(person, fed), _reply_prompt(player_fed, approach, words, meaning, grudges),
-                      fallback, temperature=0.8, max_tokens=180, feature=FEATURE)
-    return reply, reply != fallback
+    return llm_client.llm_call_with_status(
+        lambda: (_system_prompt(person, fed), _reply_prompt(player_fed, approach, words, meaning, grudges)),
+        fallback, temperature=0.8, max_tokens=180, feature=FEATURE,
+    )
 
 
 def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,
@@ -325,8 +321,60 @@ def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStand
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
 
-def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
-         log_event: Optional[Callable] = None) -> RivalTalkDB:
+@dataclass
+class RivalTalkPlan:
+    """Read-only snapshot of a rival talk's deterministic rules before LLM voicing."""
+    fed: GameFederationDB
+    person: RivalPromoterDB
+    player_fed: GameFederationDB
+    outcome: str
+    change: int
+    meaning: str
+    grudges: List[dict]
+
+
+def prepare_talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str,
+                 approach: str, words: Optional[str]) -> RivalTalkPlan:
+    """Validate preconditions and compute deterministic rival talk outcome without writing to DB."""
+    if approach not in APPROACHES:
+        raise ValueError("Pick one of the talk approaches")
+    if words and len(words.split()) > MAX_WORDS:
+        raise ValueError(f"Keep it under {MAX_WORDS} words")
+    day = world.current_game_date
+    fed, person = _rival(db, world, rival_id)
+    player_fed = db.get(GameFederationDB, player_fed_id)
+    ready = next_talk_date(db, rival_id, player_fed_id)
+    if ready and ready > day:
+        raise ValueError(f"{person.name} won't take another call until {ready}")
+    st = db.query(RivalStandingDB).filter_by(
+        rival_federation_id=rival_id, player_federation_id=player_fed_id,
+    ).first()
+    if st is None:
+        st = RivalStandingDB(
+            world_id=world.id, rival_federation_id=rival_id,
+            player_federation_id=player_fed_id, regard=0, grudges=[],
+        )
+    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
+        outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
+    grudges = list(st.grudges or [])
+    if outcome in ("insulted", "fired_back"):
+        grudges = (grudges + [{"date": day, "reason": "talked trash about us", "weight": abs(change)}])[-MAX_GRUDGES:]
+    elif outcome == "forgave":
+        grudges = grudges[:-1]
+    return RivalTalkPlan(
+        fed=fed,
+        person=person,
+        player_fed=player_fed,
+        outcome=outcome,
+        change=change,
+        meaning=meaning,
+        grudges=grudges,
+    )
+
+
+def commit_talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str,
+                words: Optional[str], *, reply: str, voiced: bool) -> RivalTalkDB:
+    """Re-verify rival cooldown/standing under lock_world_for_tick, apply updates, and persist the talk."""
     if approach not in APPROACHES:
         raise ValueError("Pick one of the talk approaches")
     if words and len(words.split()) > MAX_WORDS:
@@ -339,20 +387,17 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
         raise ValueError(f"{person.name} won't take another call until {ready}")
     st = _standing(db, rival_id, player_fed_id)
     with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
-        outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
+        outcome, change, _meaning = _decide(db, world, person, st, approach, day, player_fed)
         st.regard = _clamp(st.regard + change)
         if outcome in ("insulted", "fired_back"):
             _grudge(st, day, "talked trash about us", abs(change))
         elif outcome == "truce":
-            st.truce_until = _days_after(day, TRUCE_DAYS)
+            st.truce_until = days_after(day, TRUCE_DAYS)
             _cancel_pair_invasions(db, world.id, rival_id, player_fed_id)
         elif outcome == "forgave":
             st.grudges = list(st.grudges or [])[:-1]
         elif outcome == "challenge_taken":
             _schedule_ai_invasion(db, world, fed, player_fed, day, "challenge")
-        # Direct service callers must obey the world policy too. Same-world scopes nest safely.
-        with llm_policy.world_scope(db, world):
-            reply, voiced = _voice(person, fed, player_fed, approach, words, outcome, meaning, list(st.grudges or []))
     row = RivalTalkDB(world_id=world.id, rival_federation_id=rival_id, player_federation_id=player_fed_id,
                       game_date=day, approach=approach, words=(words or None), outcome=outcome,
                       regard_change=change, reply=reply, voiced_by_ai=voiced)
@@ -361,18 +406,23 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
     return row
 
 
+def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
+         log_event: Optional[Callable] = None) -> RivalTalkDB:
+    plan = prepare_talk(db, world, player_fed_id, rival_id, approach, words)
+    # Direct service callers must obey the world policy too. Same-world scopes nest safely.
+    with llm_policy.world_scope(db, world):
+        reply, voiced = _voice(
+            plan.person, plan.fed, plan.player_fed, approach, words,
+            plan.outcome, plan.meaning, plan.grudges,
+        )
+    return commit_talk(db, world, player_fed_id, rival_id, approach, words, reply=reply, voiced=voiced)
+
+
 # --- invasions -----------------------------------------------------------------------------------------------
 
 def _or50(value: Optional[int]) -> int:
     """50 stands in only for an unset value; 0 is a real score."""
     return 50 if value is None else value
-
-
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
-        ContractDB.loan_deal_id.is_(None),  # borrowed wrestlers stay out of invasions
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
 
 
 def _planned(db: Session, world_id: str) -> List[InvasionDB]:
@@ -399,12 +449,17 @@ def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
     fed, person = _rival(db, world, target_id)
     if show.is_completed or show.is_canceled:
         raise ValueError("That show is over")
-    if not (_days_after(day, PLAN_MIN_DAYS) <= show.game_date <= _days_after(day, PLAN_MAX_DAYS)):
+    if not (days_after(day, PLAN_MIN_DAYS) <= show.game_date <= days_after(day, PLAN_MAX_DAYS)):
         raise ValueError(f"Pick a show between {PLAN_MIN_DAYS} and {PLAN_MAX_DAYS} days out")
     ids = list(dict.fromkeys(wrestler_ids or []))
     if not 1 <= len(ids) <= MAX_INVADERS:
         raise ValueError(f"Send one to {MAX_INVADERS} wrestlers")
-    mine = {w.id for w in _roster(db, player_fed_id)}
+    mine = {
+        w.id for w in get_federation_roster(
+            db, player_fed_id, active_only=True, exclude_loans=True,
+            order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+        )
+    }
     if any(w not in mine for w in ids):
         raise ValueError("Send only wrestlers signed to you")
     st = _standing(db, target_id, player_fed_id)
@@ -463,9 +518,12 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
     if any(i.invader_federation_id == rival.id and i.target_federation_id == player_fed.id for i in planned):
         return None
     taken = {i.show_id for i in planned}
-    shows = [s for s in _upcoming_shows(db, player_fed.id, _days_after(day, WARNING_MIN_DAYS),
-                                        _days_after(day, WARNING_MAX_DAYS)) if s.id not in taken]
-    invaders = _roster(db, rival.id)[:2]
+    shows = [s for s in _upcoming_shows(db, player_fed.id, days_after(day, WARNING_MIN_DAYS),
+                                        days_after(day, WARNING_MAX_DAYS)) if s.id not in taken]
+    invaders = get_federation_roster(
+        db, rival.id, active_only=True, exclude_loans=True,
+        order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+    )[:2]
     if not shows or not invaders:
         return None
     show = shows[0]
@@ -500,14 +558,22 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
     invader = db.get(GameFederationDB, inv.invader_federation_id)
     target = db.get(GameFederationDB, inv.target_federation_id)
     show = db.get(ShowDB, inv.show_id)
-    signed = {w.id for w in _roster(db, invader.id)}
+    signed = {
+        w.id for w in get_federation_roster(
+            db, invader.id, active_only=True, exclude_loans=True,
+            order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+        )
+    }
     team = [db.get(GameWrestlerDB, wid) for wid in inv.wrestler_ids if wid in signed]
     team = [w for w in team if w is not None]
     if not team:
         inv.status = "called_off"
         inv.effects = {"why": "No invaders left on the roster"}
         return f"Invasion of {_label(target)} called off: nobody left to send"
-    defenders = _roster(db, target.id)[:3]
+    defenders = get_federation_roster(
+        db, target.id, active_only=True, exclude_loans=True,
+        order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+    )[:3]
     player_defends = inv.target_federation_id in _player_feds(db, world.id)
     response = inv.response if player_defends else None
     odds = 0.5 + (_strength(team) - _strength(defenders)) / 100.0
@@ -556,7 +622,7 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
 
 
 def _drift(db: Session, world: WorldDB, day: str) -> None:
-    oldest = _days_after(day, -GRUDGE_DAYS)
+    oldest = days_after(day, -GRUDGE_DAYS)
     for st in db.query(RivalStandingDB).filter_by(world_id=world.id):
         if st.regard > 0:
             st.regard = max(0, st.regard - DRIFT_PER_WEEK)
@@ -580,7 +646,7 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
             st = _standing(db, fed.id, pid, create=False)
             if st is None or st.regard > INVADE_BELOW or _in_truce(st, day):
                 continue
-            if st.last_invasion_date and st.last_invasion_date > _days_after(day, -INVASION_COOLDOWN_DAYS):
+            if st.last_invasion_date and st.last_invasion_date > days_after(day, -INVASION_COOLDOWN_DAYS):
                 continue
             with rng.seeded(rng.world_seed(world), f"rival_move:{day}:{stable_key(fed.id)}:{stable_key(pid)}", world.id):
                 go = random.random() < INVASION_ODDS[person.style]
@@ -684,7 +750,7 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
             "truce_until": st.truce_until if st and _in_truce(st, day) else None,
             "next_talk_date": ready if ready and ready > day else None,
             "shows": [{"id": s.id, "name": s.name, "game_date": s.game_date} for s in _upcoming_shows(
-                db, fed.id, _days_after(day, PLAN_MIN_DAYS), _days_after(day, PLAN_MAX_DAYS))],
+                db, fed.id, days_after(day, PLAN_MIN_DAYS), days_after(day, PLAN_MAX_DAYS))],
         })
     talks = db.query(RivalTalkDB).filter_by(world_id=world.id, player_federation_id=player_fed_id).order_by(
         RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).limit(10).all()
@@ -701,5 +767,11 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
         "talks": [_talk_row(t) for t in talks],
         "calls": rival_calls.view(db, player_fed_id),
         "invasions": [_invasion_row(db, i, player_fed_id) for i in invasions],
-        "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in _roster(db, player_fed_id)],
+        "roster": [
+            {"id": w.id, "name": w.name, "popularity": w.popularity}
+            for w in get_federation_roster(
+                db, player_fed_id, active_only=True, exclude_loans=True,
+                order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+            )
+        ],
     }

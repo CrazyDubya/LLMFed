@@ -7,7 +7,9 @@ This module wires them together with middleware, error handling, and CORS.
 
 from contextlib import asynccontextmanager
 
-from api_gateway.websocket_hub import websocket_endpoint, start_reaper, stop_reaper, manager
+from api_gateway.websocket_hub import (
+    websocket_endpoint, user_websocket_endpoint, start_reaper, stop_reaper, manager,
+)
 from api_gateway.routes.metrics_routes import router as metrics_router
 from api_gateway.routes.core_routes import router as core_router
 from api_gateway.routes.mcp_routes import router as mcp_router
@@ -21,12 +23,6 @@ from slowapi import _rate_limit_exceeded_handler
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, Request, WebSocket
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry import trace
-from redis import asyncio as aioredis
-from fastapi_cache.backends.redis import RedisBackend
-from fastapi_cache import FastAPICache
 import os
 import sys
 import logging
@@ -43,14 +39,6 @@ from api_gateway.security import (
     require_websocket_world_access,
     validate_production_config,
 )
-
-# Setup OpenTelemetry. Spans are printed to the console only when
-# LLMFED_TRACE_CONSOLE is on, so tests and normal runs stay quiet.
-provider = TracerProvider()
-if os.getenv("LLMFED_TRACE_CONSOLE", "").lower() in ("1", "true", "yes"):
-    provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
-trace.set_tracer_provider(provider)
-tracer = trace.get_tracer(__name__)
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -84,29 +72,25 @@ async def lifespan(app: FastAPI):
     validate_production_config()
     credit_stored_tag_partner_wins()
     start_reaper()
-    from game_service import league_clock_watcher, notification_watcher
-    league_clock_watcher.start()
-    notification_watcher.start()
-
-    # Setup Redis Cache
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-    try:
-        redis = aioredis.from_url(redis_url, encoding="utf8", decode_responses=True)
-        FastAPICache.init(RedisBackend(redis), prefix="fastapi-cache")
-    except Exception as e:
-        logger.warning(f"Failed to connect to redis, caching disabled: {e}")
+    from game_service.background_worker import start_startup_workers, stop_startup_workers
+    start_startup_workers()
 
     logger.info("LLMFed API started")
     yield
     # --- Shutdown ---
     logger.info("LLMFed API shutting down …")
-    # Stop the WebSocket stale-connection reaper and the league clock check
+    # Stop the WebSocket stale-connection reaper and registered background workers
     stop_reaper()
-    await league_clock_watcher.stop()
-    await notification_watcher.stop()
+    await stop_startup_workers()
     # Close all active WebSocket connections cleanly
     for world_id in list(manager.active_connections):
         for ws in list(manager.active_connections.get(world_id, [])):
+            try:
+                await ws.close(code=1001, reason="server shutting down")
+            except Exception:
+                pass
+    for user_id in list(manager.user_connections):
+        for ws in list(manager.user_connections.get(user_id, [])):
             try:
                 await ws.close(code=1001, reason="server shutting down")
             except Exception:
@@ -226,6 +210,14 @@ app.include_router(mcp_router)
 # ---------------------------------------------------------------------------
 # WebSocket
 # ---------------------------------------------------------------------------
+@app.websocket("/ws/user")
+async def ws_user_alerts(websocket: WebSocket, user: TokenData = Depends(get_websocket_user)):
+    offered = websocket.scope.get("subprotocols", [])
+    await user_websocket_endpoint(
+        websocket, user.user_id, WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None,
+    )
+
+
 @app.websocket("/ws/{world_id}")
 async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = Depends(get_websocket_user)):
     await require_websocket_world_access(world_id, user)

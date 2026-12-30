@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api, type MerchReport } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import WrestlerLink from './WrestlerLink';
 
-const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const percent = (n: number) => `${Math.round(n * 100)}%`;
 
 /** Who sells the merch, what each one is paid from it, and who'll ask for more at renewal. */
@@ -25,9 +25,9 @@ export default function MerchPanel({ federationId, dayKey }: { federationId: str
   return (
     <section aria-labelledby="merch-heading" className="bg-panel rounded-lg border border-gray-800 p-4 space-y-3">
       <div>
-        <h2 id="merch-heading" className="font-semibold text-white">Merch</h2>
+        <h2 id="merch-heading" className="heading-display font-semibold text-white">Merch</h2>
         <p className="text-sm text-gray-400">
-          This month: {money(report.this_month.revenue)} sold, {money(report.this_month.paid_to_talent)} paid to talent.
+          This month: {formatDollars(report.this_month.revenue)} sold, {formatDollars(report.this_month.paid_to_talent)} paid to talent.
         </p>
       </div>
       {report.top_sellers.length === 0 ? (
@@ -56,9 +56,9 @@ export default function MerchPanel({ federationId, dayKey }: { federationId: str
                     <WrestlerLink id={s.wrestler_id} name={s.wrestler} />
                     {bonus ? <span className="ml-2 text-xs text-amber-300">asks +{percent(bonus)} at renewal</span> : null}
                   </td>
-                  <td className="p-1 text-right">{money(s.revenue)}</td>
+                  <td className="p-1 text-right">{formatDollars(s.revenue)}</td>
                   <td className="p-1 text-right text-gray-400">{percent(s.share)}</td>
-                  <td className="p-1 text-right text-gray-400">{money(s.cut)}</td>
+                  <td className="p-1 text-right text-gray-400">{formatDollars(s.cut)}</td>
                 </tr>
               );
             })}

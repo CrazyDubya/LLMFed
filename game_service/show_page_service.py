@@ -6,12 +6,14 @@ that hasn't run shows its card and poster, never its planned finishes.
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service.dates import safe_days_between
+from game_service import show_storytelling
 from game_service.live_show_service import _segment_title, competitors_by_match
+from game_service.ticker_query_helpers import get_wrestler_names
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB,
@@ -20,20 +22,6 @@ from models.game_models import (
 UNDERCARD_ON_POSTER = 5
 CLASSIC = 4.75       # stars that earn a match its own card
 DEBUTS = 3           # at most this many debut cards a night
-
-
-def _names(db: Session, ids) -> Dict[str, str]:
-    ids = {i for i in ids if i}
-    if not ids:
-        return {}
-    return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
-
-
-def _days(start: Optional[str], end: Optional[str]) -> Optional[int]:
-    try:
-        return (date.fromisoformat(end) - date.fromisoformat(start)).days if start and end else None
-    except ValueError:
-        return None
 
 
 def _status(show: ShowDB) -> str:
@@ -84,6 +72,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])).all()} \
         if matches else {}
 
+    fan_mix = show_storytelling.fan_mix_for(db, show) if played else None
     rows: List[Dict] = []
     for seg in segments:
         m = matches.get(seg.match_id) if seg.match_id else None
@@ -95,20 +84,27 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
             "faces": [people[p.wrestler_id].portrait for p in parts.get(m.id, []) if p.wrestler_id in people] if m else [],
         }
+        winner_name = None
         stakes = (m.notes or {}).get("stakes") if m is not None and isinstance(m.notes, dict) else None
         if isinstance(stakes, dict):
             row["stakes"] = stakes.get("label")
         if played:
             row["rating"] = (m.match_rating if m else seg.rating)
             if m:
-                winners = [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, []) if p.is_winner]
+                winner_parts = [p for p in parts.get(m.id, []) if p.is_winner]
+                winners = [names.get(p.wrestler_id, "Unknown") for p in winner_parts]
                 row["winners"] = winners
+                row["winner_ids"] = [p.wrestler_id for p in winner_parts]
                 row["finish"] = m.finish_description
+                winner_name = names.get(m.winner_id) if m.winner_id else (winners[0] if winners else None)
                 if isinstance(stakes, dict) and stakes.get("result"):
                     row["stakes_result"] = stakes["result"]
                 controversy = (m.notes or {}).get("controversy") if isinstance(m.notes, dict) else None
                 if isinstance(controversy, dict) and controversy.get("text"):
                     row["controversy"] = controversy["text"]
+        row.update(show_storytelling.segment_storytelling(
+            seg, m, completed=played, winner_name=winner_name, fan_mix=fan_mix,
+        ))
         rows.append(row)
 
     match_rows = [r for r in rows if r["type"] == "match"]
@@ -120,15 +116,25 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                   .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
                   .filter(ChampionshipDB.federation_id == show.federation_id,
                           ChampionshipHistoryDB.reign_start == show.game_date).all())
-        champ_names = _names(db, [r.wrestler_id for r, _c in reigns])
+        champ_names = get_wrestler_names(db, [r.wrestler_id for r, _c in reigns])
         for reign, champ in reigns:
-            title_changes.append({"championship_id": champ.id, "championship": champ.name,
-                                  "new_champion": champ_names.get(reign.wrestler_id, "Unknown")})
+            title_changes.append({
+                "championship_id": champ.id,
+                "championship": champ.name,
+                "new_champion": champ_names.get(reign.wrestler_id, "Unknown"),
+                "new_champion_id": reign.wrestler_id,
+            })
         rated = [r for r in match_rows if r.get("rating") is not None and r.get("winners")]
         if rated:
             best = max(rated, key=lambda r: (r["rating"], -r["position"]))
-            star = {"names": best["winners"], "match": best["title"], "rating": best["rating"]}
+            star = {
+                "names": best["winners"],
+                "wrestler_ids": best["winner_ids"],
+                "match": best["title"],
+                "rating": best["rating"],
+            }
 
+    story = show_storytelling.show_storytelling(db, show)
     return {
         "show_id": show.id, "world_id": show.world_id, "name": show.name,
         "federation": (fed.name if fed else None), "federation_short": (fed.short_name if fed else None),
@@ -148,6 +154,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "undercard": [r["title"] for r in match_rows[:-1]][:UNDERCARD_ON_POSTER],
             "result": (" & ".join(main["winners"]) + " won") if played and main and main.get("winners") else None,
         },
+        **story,
     }
 
 
@@ -155,7 +162,7 @@ def title_page(db: Session, championship: ChampionshipDB, today: Optional[str]) 
     fed = db.get(GameFederationDB, championship.federation_id)
     reigns = (db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == championship.id)
               .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all())
-    names = _names(db, [r.wrestler_id for r in reigns] + [championship.current_holder_id])
+    names = get_wrestler_names(db, [r.wrestler_id for r in reigns] + [championship.current_holder_id])
     rows = []
     counts: Dict[str, int] = {}
     for r in reigns:
@@ -163,7 +170,7 @@ def title_page(db: Session, championship: ChampionshipDB, today: Optional[str]) 
         rows.append({
             "wrestler_id": r.wrestler_id, "wrestler": names.get(r.wrestler_id, "Unknown"),
             "reign_start": r.reign_start, "reign_end": r.reign_end,
-            "days": _days(r.reign_start, r.reign_end or today), "current": r.reign_end is None,
+            "days": safe_days_between(r.reign_start, r.reign_end or today), "current": r.reign_end is None,
             "defenses": r.defenses or 0, "how_won": r.how_won,
         })
     longest = max((r for r in rows if r["days"] is not None), key=lambda r: r["days"], default=None)

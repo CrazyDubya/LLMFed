@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ContractClause, type ContractRenewal, type RenewalStatus } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { Skeleton } from './ui';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
+import { Button, Skeleton } from './ui';
 
 export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
   open: 'Waiting on your offer',
@@ -14,7 +17,7 @@ export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
 };
 
 export function money(amount: number | null | undefined): string {
-  return amount == null ? '' : `$${Math.round(amount).toLocaleString('en-US')}/week`;
+  return amount == null ? '' : `${formatDollars(amount)}/week`;
 }
 
 // Each clause makes the wrestler take less money to sign: how much depends on what drives them (game_service.drive_service).
@@ -29,35 +32,30 @@ const CLAUSES: [ContractClause, string][] = [
  * ask to stay, and the promoter's offers. Reloads when `dayKey` changes.
  */
 export default function RenewalsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
-  const [rows, setRows] = useState<ContractRenewal[] | null>(null);
-  const [error, setError] = useState('');
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [offers, setOffers] = useState<Record<string, string>>({});
   const [clauses, setClauses] = useState<Record<string, ContractClause[]>>({});
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFederationRenewals(federationId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setRows(res.renewals);
-          setError('');
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const queryKey = ['federation-renewals', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => (await api.getFederationRenewals(federationId, signal))?.renewals ?? null,
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const rows = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   async function act(row: ContractRenewal, run: () => Promise<ContractRenewal>) {
     setBusy(row.id);
     try {
       const updated = await run();
-      setRows(prev => (prev ?? []).map(r => (r.id === updated.id ? updated : r)));
-      setError('');
+      queryClient.setQueryData<ContractRenewal[]>(queryKey, prev => (prev ?? []).map(r => (r.id === updated.id ? updated : r)));
+      setActionError('');
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -68,7 +66,7 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
 
   return (
     <section aria-label="Contract renewals" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Contract renewals</h2>
+      <h2 className="heading-display font-semibold text-white">Contract renewals</h2>
       <p className="mt-1 text-xs text-gray-500">
         Talks open eight weeks before a deal ends. Anyone without a new deal when it ends becomes a free agent.
       </p>
@@ -114,14 +112,14 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {row.status === 'countered' && row.counter_salary != null && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="success"
+                      size="xs"
                       disabled={busy === row.id}
                       onClick={() => { void act(row, () => api.answerRenewal(row.id, 'accept-counter')); }}
-                      className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
                     >
                       Sign at {money(row.counter_salary)}
-                    </button>
+                    </Button>
                   )}
                   {row.status !== 'offered' && (
                     <>

@@ -27,13 +27,14 @@ Everything rolls from the world seed, so replays match.
 from __future__ import annotations
 
 import random
-from datetime import date, timedelta
+from datetime import date
 from typing import Callable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from game_service import lookups, rng
+from game_service.dates import days_after
 from game_service.news_service import OUTLETS
 from models.defaults import unless_none
 from models.game_models import (
@@ -81,10 +82,6 @@ AI_LEANS = {
 }
 AI_LEAN_CHANCE = 0.6
 AI_NO_COMMENT_CHANCE = 0.1
-
-
-def _days_after(day: str, n: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
 
 def _clamp(v: float, lo: int = 0, hi: int = 100) -> int:
@@ -160,7 +157,7 @@ def _signed(db: Session, fed_id: str) -> list[tuple[GameWrestlerDB, ContractDB]]
 
 def _real_stories(db: Session, fed: GameFederationDB, game_date: str) -> list[tuple[str, Optional[str], str]]:
     name = _fed_label(fed)
-    soon = _days_after(game_date, CONTRACT_SOON_DAYS)
+    soon = days_after(game_date, CONTRACT_SOON_DAYS)
     stories = []
     for w, c in _signed(db, fed.id):
         if (w.morale if w.morale is not None else 75) < UNHAPPY_MORALE:
@@ -201,7 +198,7 @@ def _file(db: Session, world: WorldDB, r: ReporterDB, fed: GameFederationDB, kin
           claim: str, is_true: bool, game_date: str, stance: Optional[str] = None) -> ScoopDB:
     scoop = ScoopDB(world_id=world.id, reporter_id=r.id, federation_id=fed.id, kind=kind,
                     subject_wrestler_id=wrestler_id, claim=claim, is_true=is_true, game_date=game_date,
-                    resolves_by=_days_after(game_date, RESOLVE_DAYS), status="pending", stance=stance)
+                    resolves_by=days_after(game_date, RESOLVE_DAYS), status="pending", stance=stance)
     db.add(scoop)
     db.flush()
     news = _post(db, world.id, game_date, f"{r.outlet}: {claim}",
@@ -352,7 +349,7 @@ def _names_in(q: dict, db: Session) -> list[str]:
 
 def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs: list[dict]) -> list[dict]:
     """Reword each question in its writer's voice, when the world allows it. Templates are the fallback."""
-    from game_service import character_agent, llm_policy
+    from game_service import character_agent, llm_client, llm_policy
 
     if not qs or not llm_policy.allowed(LLM_FEATURE):
         return qs
@@ -365,7 +362,7 @@ def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs
         voice = VOICE.get(r.style, "a wrestling reporter") if r else "a wrestling reporter"
         lines.append(f"{q['id'].upper()} ({r.name if r else 'a writer'} of {r.outlet if r else 'the press'}, "
                      f"{voice}): {q['text']}")
-    reply = character_agent._llm_call(
+    reply = llm_client.llm_call(
         "You write questions wrestling reporters ask a promoter at a press conference, in kayfabe.",
         "\n".join(lines), fallback="", temperature=0.9, max_tokens=400, feature=LLM_FEATURE,
     )
@@ -415,7 +412,7 @@ def _ai_conference(db: Session, world: WorldDB, fed: GameFederationDB, show: Sho
 
 
 def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
-    earliest = _days_after(game_date, -CONFERENCE_WINDOW_DAYS)
+    earliest = days_after(game_date, -CONFERENCE_WINDOW_DAYS)
     events = []
     held = select(PressConferenceDB.show_id)
     waiting: dict[str, list[ShowDB]] = {}
@@ -435,7 +432,7 @@ def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
             if not qs:
                 continue
             db.add(PressConferenceDB(world_id=world.id, federation_id=fed.id, show_id=show.id, game_date=game_date,
-                                     expires_date=_days_after(game_date, ANSWER_DAYS), status="open", questions=qs,
+                                     expires_date=days_after(game_date, ANSWER_DAYS), status="open", questions=qs,
                                      answers={}, effects=[]))
             events.append(f"The press wants a word with {_fed_label(fed)} after {show.name}")
     db.flush()
@@ -590,7 +587,7 @@ def next_leak_date(db: Session, world: WorldDB, fed_id: str) -> Optional[str]:
     last = _last_leak(db, world.id, fed_id)
     if last is None:
         return None
-    nxt = _days_after(last.game_date, LEAK_COOLDOWN_DAYS)
+    nxt = days_after(last.game_date, LEAK_COOLDOWN_DAYS)
     return nxt if nxt > world.current_game_date else None
 
 

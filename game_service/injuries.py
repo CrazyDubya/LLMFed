@@ -16,12 +16,13 @@ Wrestlers booked at a low condition are more likely to get hurt.
 from __future__ import annotations
 
 import random
-from datetime import date, timedelta
+from datetime import date
 from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
 from game_service import lookups, rng
+from game_service.dates import days_after
 from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
@@ -97,10 +98,6 @@ def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random
     return BODY_PARTS[int(rand() * len(BODY_PARTS)) % len(BODY_PARTS)]
 
 
-def _after(day: str, days: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
-
-
 def _weeks_between(start: str, end: str) -> int:
     try:
         return max(1, round((date.fromisoformat(end) - date.fromisoformat(start)).days / 7))
@@ -113,7 +110,7 @@ def injure(wrestler: GameWrestlerDB, game_date: Optional[str], weeks: int, *, ca
     """Put a wrestler out with a body part and a severity. Returns the injury."""
     weeks = max(1, int(weeks))
     wrestler.is_injured = True
-    wrestler.injury_return_date = _after(game_date, weeks * 7) if game_date else None
+    wrestler.injury_return_date = days_after(game_date, weeks * 7) if game_date else None
     injury = {
         "body_part": part or body_part(),
         "severity": severity_for(weeks),
@@ -185,17 +182,22 @@ def rush_back(db: Session, world: WorldDB, wrestler: GameWrestlerDB, log_event: 
 def write_off(db: Session, world: WorldDB, wrestler: GameWrestlerDB, federation_id: str,
               blamed: Optional[GameWrestlerDB], log_event: Callable) -> dict:
     """Write them off TV: someone gets the blame and a feud, and their return gets a pop."""
-    from game_service import storyline_service as sl_svc
+    from game_service import intent_service, storyline_service as sl_svc
     today = world.current_game_date
     injury = dict(_check_hurt(wrestler, today) or {})
     if injury.get("plan") == "rush":
         raise ValueError(f"{wrestler.name} is working hurt; rest them first.")
-    if blamed is not None and (blamed.id == wrestler.id or blamed.world_id != wrestler.world_id):
-        raise ValueError("Pick someone else to take the blame.")
+    if blamed is not None:
+        if blamed.id == wrestler.id or blamed.world_id != wrestler.world_id:
+            raise ValueError("Pick someone else to take the blame.")
+        if intent_service.active_federation_id(db, world.id, blamed.id) != federation_id:
+            raise ValueError("Blamed wrestler is not on this roster.")
     injury.update(plan="written_off", blamed_id=blamed.id if blamed else None)
     wrestler.injury = injury
     if blamed is not None:
-        feud = sl_svc._find_storyline_between(db, wrestler.id, blamed.id, wrestler.world_id)
+        feud = sl_svc._find_storyline_between(
+            db, wrestler.id, blamed.id, wrestler.world_id, federation_id=federation_id
+        )
         if feud is not None:
             sl_svc.progress_storyline(db, feud, "attack", WRITE_OFF_HEAT)
         else:
@@ -224,11 +226,6 @@ def rest(world: WorldDB, wrestler: GameWrestlerDB, log_event: Callable) -> dict:
 
 # -- each day ---------------------------------------------------------------
 
-def _roll(world: WorldDB, label: str) -> float:
-    with rng.seeded(rng.world_seed(world), label, world.id):
-        return random.random()
-
-
 def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
     return (db.query(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
@@ -255,11 +252,11 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
         injury["rushed_matches"] = injury.get("rushed_matches", 0) + matches
         severity = injury.get("severity") or "moderate"
         risk = RUSH_RISK.get(severity, RUSH_RISK["moderate"]) + RUSH_RISK_STEP * (injury["rushed_matches"] - 1)
-        if _roll(world, f"injury-rush:{stable_key(w.id)}:{game_date}") < risk:
+        if rng.roll(world, f"injury-rush:{stable_key(w.id)}:{game_date}") < risk:
             worse = SEVERITIES[min(len(SEVERITIES) - 1, SEVERITIES.index(severity) + 1)] \
                 if severity in SEVERITIES else "severe"
             w.is_injured = True
-            w.injury_return_date = _after(injury["heals_on"], WORSE_WEEKS.get(severity, 6) * 7)
+            w.injury_return_date = days_after(injury["heals_on"], WORSE_WEEKS.get(severity, 6) * 7)
             injury.update(severity=worse, plan="rest", rushed_matches=0)
             injury.pop("heals_on", None)
             log_event("injury", f"{w.name} made their {injury.get('body_part') or 'injury'} worse working hurt. "

@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type BookerAsk, type BookerTalkView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import ProvenanceBadge from './ProvenanceBadge';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface BookerTalkPanelProps {
   worldId: string;
@@ -36,7 +40,7 @@ function isView(value: unknown): value is BookerTalkView {
 
 /** A wrestler player asks their booker for something in their own words and reads the answer. */
 export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerTalkPanelProps) {
-  const [view, setView] = useState<BookerTalkView | null>(null);
+  const queryClient = useQueryClient();
   const [ask, setAsk] = useState<BookerAsk>('match');
   const [target, setTarget] = useState('');
   const [title, setTitle] = useState('');
@@ -44,13 +48,15 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getBookerTalks(worldId, wrestlerId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, wrestlerId, dayKey]);
+  const queryKey = ['booker-talks', worldId, wrestlerId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getBookerTalks(worldId, wrestlerId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -68,7 +74,7 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
         target_wrestler_id: needsTarget ? target : undefined,
         championship_id: ask === 'title_shot' && title ? title : undefined,
       });
-      if (isView(next)) setView(next);
+      if (isView(next)) queryClient.setQueryData<BookerTalkView | null>(queryKey, next);
       setWords('');
     } catch (e) {
       setError(getErrorMessage(e));
@@ -79,7 +85,7 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
 
   return (
     <section aria-labelledby="booker-talk" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="booker-talk" className="text-white font-medium">Talk to your booker</h3>
+      <SectionHeading as="h2" variant="panel" id="booker-talk" className="text-white font-medium">Talk to your booker</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <div className={box}>
@@ -123,7 +129,10 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
               </p>
               {t.words && <p className="text-xs text-gray-300">You said: &ldquo;{t.words}&rdquo;</p>}
               {t.reply ? (
-                <p className="text-xs text-white">{t.booker ?? 'The booker'}: &ldquo;{t.reply}&rdquo;</p>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs text-white">{t.booker ?? 'The booker'}: &ldquo;{t.reply}&rdquo;</p>
+                  {!t.booker_is_player && <ProvenanceBadge byAi={t.voiced_by_ai} />}
+                </div>
               ) : !t.answered && (
                 <p className="text-xs text-gray-500">{t.booker_is_player ? 'Your promoter will answer.' : 'No answer yet.'}</p>
               )}

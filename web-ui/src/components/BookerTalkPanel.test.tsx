@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type BookerTalk, type BookerTalkView } from '../api/client';
 import BookerTalkPanel from './BookerTalkPanel';
@@ -36,7 +37,7 @@ it('asks for a match with someone in the division and shows the answer', async (
     talk: answered,
     talks: [answered],
   });
-  render(<BookerTalkPanel worldId="wd" wrestlerId="w9" />);
+  renderWithQuery(<BookerTalkPanel worldId="wd" wrestlerId="w9" />);
   fireEvent.change(await screen.findByLabelText('What do you want?'), { target: { value: 'challenge' } });
   const who = screen.getByLabelText('Who');
   expect(screen.queryByRole('option', { name: 'Mara' })).toBeNull();
@@ -62,7 +63,7 @@ it('shows why they cannot talk yet and a promoter who has not answered', async (
       voiced_by_ai: false, booker: 'Home Fed', booker_is_player: true,
     }],
   });
-  render(<BookerTalkPanel worldId="wd" wrestlerId="w9" />);
+  renderWithQuery(<BookerTalkPanel worldId="wd" wrestlerId="w9" />);
   expect(await screen.findByText(/next talk can be on 2027-03-08/)).toBeTruthy();
   expect(screen.getByText('Your promoter will answer.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Ask the booker' })).toBeNull();

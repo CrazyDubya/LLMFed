@@ -1,7 +1,10 @@
-import { Link, useParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
+import CareerSoFar from '../components/CareerSoFar';
+import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
 import WrestlerLink from '../components/WrestlerLink';
 import Face from '../components/Face';
 import MovesetPanel from '../components/MovesetPanel';
@@ -9,6 +12,8 @@ import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 const STREAK_WORD = { win: 'won', loss: 'lost', draw: 'drew' } as const;
 
@@ -21,26 +26,34 @@ function streakText(record: WrestlerPageRecord): string | null {
 /** One wrestler's page: record and streaks, titles, best matches, rivals and allies. */
 export default function WrestlerPage() {
   const { wrestlerId } = useParams<{ wrestlerId: string }>();
-  const back = backTarget(useGame().playerType);
+  const { playerType, wrestlerId: myWrestlerId, federationId } = useGame();
+  const [searchParams] = useSearchParams();
+  const back = backTarget(playerType, searchParams.get('watch'));
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const { data: page, error, isLoading } = useQuery({
     queryKey: ['wrestler-page', wrestlerId],
     queryFn: ({ signal }) => api.getWrestlerPage(wrestlerId!, signal),
     enabled: !!wrestlerId,
   });
+  useDocumentTitle(page?.name, 'Wrestler');
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the wrestler…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the wrestler…</PageShell>;
   if (error || !page) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Wrestler not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
+
+  const canEditCreative =
+    (!!myWrestlerId && myWrestlerId === page.wrestler_id)
+    || (playerType === 'promoter' && !!federationId && !!page.federation_id && page.federation_id === federationId);
 
   const r = page.record;
   const streak = streakText(r);
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-5">
         <div className="flex justify-between text-sm">
           <Link to={back.to} className="text-gray-400 hover:text-gray-200">{back.label}</Link>
@@ -52,7 +65,18 @@ export default function WrestlerPage() {
               {page.portrait && <Face who={page.portrait} size={80} />}
               <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
             </div>
-            <FollowButton wrestlerId={page.wrestler_id} />
+            <div className="flex flex-wrap items-center gap-2">
+              <FollowButton wrestlerId={page.wrestler_id} />
+              {canEditCreative && (
+                <button
+                  type="button"
+                  onClick={() => setVoiceDrawerOpen(true)}
+                  className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
+                >
+                  Edit Voice &amp; Backstory
+                </button>
+              )}
+            </div>
           </div>
           <p className="text-sm text-gray-400">
             {[page.alignment, page.federation ?? 'free agent', page.hometown, build(page.height_cm, page.weight_kg), `popularity ${page.popularity}`]
@@ -88,7 +112,7 @@ export default function WrestlerPage() {
         <MovesetPanel wrestlerId={page.wrestler_id} />
 
         <section aria-label="Record">
-          <h2 className="text-sm font-semibold text-gray-300 mb-1">Record</h2>
+          <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Record</h2>
           {r.matches === 0 ? (
             <p className="text-sm text-gray-500">No matches yet.</p>
           ) : (
@@ -103,7 +127,7 @@ export default function WrestlerPage() {
 
         {page.titles.length > 0 && (
           <section aria-label="Titles">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Titles</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Titles</h2>
             <ul className="space-y-1 text-sm">
               {page.titles.map((t, i) => (
                 <li key={`${t.championship_id}-${t.reign_start}-${i}`} className="flex justify-between gap-2">
@@ -121,7 +145,7 @@ export default function WrestlerPage() {
 
         {page.best_matches.length > 0 && (
           <section aria-label="Best matches">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Best matches</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Best matches</h2>
             <ol className="space-y-1 text-sm">
               {page.best_matches.map(m => (
                 <li key={m.match_id} className="flex justify-between gap-2">
@@ -139,7 +163,7 @@ export default function WrestlerPage() {
 
         {page.rivals.length > 0 && (
           <section aria-label="Rivals">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Rivals</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Rivals</h2>
             <ul className="space-y-1 text-sm">
               {page.rivals.map(rv => (
                 <li key={rv.wrestler_id} className="flex justify-between gap-2">
@@ -155,7 +179,7 @@ export default function WrestlerPage() {
 
         {page.allies.length > 0 && (
           <section aria-label="Allies">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Allies</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Allies</h2>
             <ul className="space-y-1 text-sm">
               {page.allies.map(a => (
                 <li key={a.wrestler_id}>
@@ -169,7 +193,7 @@ export default function WrestlerPage() {
 
         {page.storylines.length > 0 && (
           <section aria-label="Storylines">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Storylines</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Storylines</h2>
             <ul className="space-y-1 text-sm">
               {page.storylines.map(s => (
                 <li key={s.storyline_id} className="text-gray-200">
@@ -182,7 +206,19 @@ export default function WrestlerPage() {
             </ul>
           </section>
         )}
+
+        {canEditCreative && (
+          <CareerSoFar wrestlerId={page.wrestler_id} editable />
+        )}
       </div>
-    </div>
+      {canEditCreative && (
+        <VoiceBackstoryDrawer
+          wrestlerId={page.wrestler_id}
+          wrestlerName={page.name}
+          open={voiceDrawerOpen}
+          onClose={() => setVoiceDrawerOpen(false)}
+        />
+      )}
+    </PageShell>
   );
 }

@@ -104,9 +104,15 @@ def test_booking_route_honours_creative_control(booking_client):  # noqa: F811
     b = booking_client
     a, z = b.wrestler_ids
     with b.sessions.begin() as s:
-        s.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=a, status="active",
-                         salary_weekly=1000, start_date="2026-01-01", end_date="2027-01-01",
-                         clauses=clauses.build(["creative_control"], "2026-01-04")))
+        existing = s.query(ContractDB).filter_by(
+            world_id=b.world_id, federation_id=b.federation_id, wrestler_id=a, status="active",
+        ).first()
+        if existing is not None:
+            existing.clauses = clauses.build(["creative_control"], "2026-01-04")
+        else:
+            s.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=a, status="active",
+                             salary_weekly=1000, start_date="2026-01-01", end_date="2027-01-01",
+                             clauses=clauses.build(["creative_control"], "2026-01-04")))
     r = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": [a, z], "planned_winner_id": z})
     assert r.status_code == 400 and "creative control" in r.json()["message"]
     assert b.client.post(f"/game/shows/{b.show_id}/matches",

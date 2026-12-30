@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type InterviewCall, type InterviewMatch, type InterviewView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface PostMatchInterviewPanelProps {
   showId: string;
@@ -148,7 +149,7 @@ export default function PostMatchInterviewPanel({ showId }: PostMatchInterviewPa
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="interviews-heading">
       <div>
-        <h3 id="interviews-heading" className="text-sm font-semibold text-amber-300">Post-match interviews</h3>
+        <SectionHeading as="h2" variant="panel" id="interviews-heading" className="text-sm font-semibold text-amber-300">Post-match interviews</SectionHeading>
         <p className="text-xs text-gray-500">
           One speaker per match, up to {view.window_days} days after the show. Call-outs and title demands go to the
           Locker Room.

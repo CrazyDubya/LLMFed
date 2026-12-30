@@ -369,7 +369,7 @@ export async function createStoryline(
   const res = await request.post(`${API_BASE}/worlds/${encodeURIComponent(worldId)}/storylines`, {
     headers: authHeaders(token),
     data: {
-      storyline_type: 'rivalry',
+      storyline_type: 'feud',
       description: 'Seeded championship rivalry',
       ...data,
     },
@@ -624,14 +624,17 @@ export async function seedSpectatorWorld(
   request: APIRequestContext,
   opts: { prefix?: string } = {},
 ): Promise<SeededSpectatorWorld> {
-  const host = await seedPromoterWorld(request, {
-    prefix: opts.prefix ?? 'watch',
-    isMultiplayer: true,
-    rosterSize: 4,
-    withChampionship: true,
-    withStoryline: true,
-    withShow: 'completed',
-  })
+  const [host, spectator] = await Promise.all([
+    seedPromoterWorld(request, {
+      prefix: opts.prefix ?? 'watch',
+      isMultiplayer: true,
+      rosterSize: 4,
+      withChampionship: true,
+      withStoryline: true,
+      withShow: 'completed',
+    }),
+    registerAccount(request, 'spec'),
+  ])
   if (!host.show) {
     throw new Error('seedSpectatorWorld expected a completed show')
   }
@@ -644,7 +647,6 @@ export async function seedSpectatorWorld(
   await bookAnySinglesMatch(request, host.account.token, upcomingShow.id, host.federationId, host.roster)
 
   const inviteCode = await createWatchInvite(request, host.account.token, host.world.id)
-  const spectator = await registerAccount(request, 'spec')
   await watchWorld(request, spectator.token, host.world.id, inviteCode)
 
   return {

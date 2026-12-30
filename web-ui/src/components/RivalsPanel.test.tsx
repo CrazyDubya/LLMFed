@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type RivalsView } from '../api/client';
 import RivalsPanel from './RivalsPanel';
@@ -39,7 +40,7 @@ it('talks to a rival with the approach and words you pick', async () => {
       voiced_by_ai: false }],
   };
   const talk = vi.spyOn(api, 'talkToRival').mockResolvedValue(talked);
-  render(<RivalsPanel worldId="w" />);
+  renderWithQuery(<RivalsPanel worldId="w" />);
   fireEvent.click(await screen.findByRole('button', { name: /Margo Pike/ }));
   expect(screen.getByText('talked trash about us (2026-03-20)')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Approach'), { target: { value: 'truce' } });
@@ -60,7 +61,7 @@ it('plans an invasion of a rival show with the wrestlers you tick', async () => 
       planned_date: '2026-04-01' }],
   };
   const plan = vi.spyOn(api, 'planInvasion').mockResolvedValue(planned);
-  render(<RivalsPanel worldId="w" />);
+  renderWithQuery(<RivalsPanel worldId="w" />);
   fireEvent.click(await screen.findByRole('button', { name: /Margo Pike/ }));
   const go = screen.getByRole('button', { name: 'Plan the invasion' }) as HTMLButtonElement;
   expect(go.disabled).toBe(true);
@@ -83,7 +84,7 @@ it('answers an invasion coming your way', async () => {
   vi.spyOn(api, 'getRivals').mockResolvedValue(incoming);
   const answered = { ...incoming, invasions: [{ ...incoming.invasions[0], response: 'security' }] };
   const answer = vi.spyOn(api, 'answerInvasion').mockResolvedValue(answered);
-  render(<RivalsPanel worldId="w" />);
+  renderWithQuery(<RivalsPanel worldId="w" />);
   expect(await screen.findByText("CWI's Rook will crash your Friday Fury on 2026-04-04")).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Call security' }));
   await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'i2', 'security'));
@@ -107,7 +108,7 @@ it('says how a rival AI books its cards', async () => {
     rivals: [{ ...base.rivals[0], booker_style: { key: 'chaos', label: 'Chaos',
       description: 'Gimmick matches, stipulations and messy finishes all over the card.' } }],
   });
-  render(<RivalsPanel worldId="w" />);
+  renderWithQuery(<RivalsPanel worldId="w" />);
   fireEvent.click(await screen.findByRole('button', { name: /Margo Pike/ }));
   expect(screen.getByTestId('rival-booker-style').textContent)
     .toBe('Books like: Chaos. Gimmick matches, stipulations and messy finishes all over the card.');
@@ -120,7 +121,7 @@ it('answers a rival who rings first', async () => {
   vi.spyOn(api, 'getRivals').mockResolvedValue({ ...base, calls: [call] });
   const answer = vi.spyOn(api, 'answerRivalCall').mockResolvedValue({
     ...base, calls: [{ ...call, status: 'running', outcome: "It's on.", choices: [] }] });
-  render(<RivalsPanel worldId="w" />);
+  renderWithQuery(<RivalsPanel worldId="w" />);
   expect((await screen.findByTestId('rival-call')).textContent).toContain('Margo Pike is on the phone: “Scared?”');
   fireEvent.click(screen.getByRole('button', { name: 'Take the bet ($10,000)' }));
   await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'c1', 'take'));

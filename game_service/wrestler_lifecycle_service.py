@@ -19,7 +19,7 @@ from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
     ChampionshipDB, ChampionshipHistoryDB, MatchParticipantDB, MatchDB,
-    ShowDB, ShowSegmentDB, WrestlerPushDB,
+    ShowDB, ShowSegmentDB,
     GameNarrativeLogDB,
     MentorshipDB, CareerHighlightDB, HallOfFameDB,
     LifeEventDB, WorldDB,
@@ -153,12 +153,19 @@ def retire_wrestler(
 def vacate_wrestler_titles(
     db: Session, wrestler: GameWrestlerDB, game_date: str, *, reason: str, federation_id: str | None = None,
 ) -> list[ChampionshipDB]:
+    from sqlalchemy import or_
     titles_query = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == wrestler.world_id,
-        ChampionshipDB.current_holder_id == wrestler.id,
+        or_(
+            ChampionshipDB.current_holder_id == wrestler.id,
+            ChampionshipDB.current_holder2_id == wrestler.id,
+        ),
     )
     open_reigns = db.query(ChampionshipHistoryDB).filter(
-        ChampionshipHistoryDB.wrestler_id == wrestler.id,
+        or_(
+            ChampionshipHistoryDB.wrestler_id == wrestler.id,
+            ChampionshipHistoryDB.wrestler2_id == wrestler.id,
+        ),
         ChampionshipHistoryDB.reign_end.is_(None),
     )
     if federation_id is not None:
@@ -174,6 +181,8 @@ def vacate_wrestler_titles(
 
     for title in titles:
         title.current_holder_id = None
+        title.current_holder2_id = None
+        title.current_holder_team_id = None
         title.current_reign_start = None
         title.defenses = 0
 
@@ -273,23 +282,6 @@ def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: st
                 mentoring_ids.add(vet.id)
                 mentored_ids.add(rookie.id)
                 break
-
-
-def check_debut_readiness(db: Session, wrestler: GameWrestlerDB) -> bool:
-    """Check if a developmental wrestler is ready for a TV tryout."""
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.wrestler_id == wrestler.id,
-        WrestlerPushDB.push_tier == "developmental",
-    ).first()
-    if not push or (push.weeks_at_tier or 0) < LC.DEBUT_MIN_WEEKS:
-        return False
-
-    stats = _get_wrestler_stats(db, wrestler.id)
-    if not stats:
-        return False
-
-    avg_ring = sum(unless_none(getattr(stats, a, 50), 50) for a in LC.DEBUT_RING_STATS) / len(LC.DEBUT_RING_STATS)
-    return avg_ring > LC.DEBUT_MIN_AVG_RING and (stats.psychology or 0) > LC.DEBUT_MIN_PSYCHOLOGY
 
 
 def training_with_mentor(db: Session, wrestler_id: str, stat_name: str) -> int:
@@ -441,26 +433,6 @@ def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
         db.flush()
         return best
     return None
-
-
-def apply_nostalgia_pop(wrestler: GameWrestlerDB, game_date: str,
-                        last_appearance: str) -> int:
-    """Apply a nostalgia popularity boost for a returning legend. Returns bonus amount."""
-    if not last_appearance:
-        return 0
-    try:
-        d1 = datetime.strptime(last_appearance, "%Y-%m-%d")
-        d2 = datetime.strptime(game_date, "%Y-%m-%d")
-        days_absent = (d2 - d1).days
-    except (ValueError, TypeError):
-        return 0
-
-    if days_absent < LC.NOSTALGIA_MIN_DAYS_ABSENT or (wrestler.legacy_score or 0) < LC.NOSTALGIA_MIN_LEGACY:
-        return 0
-
-    pop_bonus = min(LC.NOSTALGIA_MAX_BONUS, (days_absent // LC.NOSTALGIA_DAYS_PER_UNIT) * LC.NOSTALGIA_PER_UNIT)
-    wrestler.popularity = min(LC.MAX_STAT_CAP, unless_none(wrestler.popularity, 50) + pop_bonus)
-    return pop_bonus
 
 
 # -- Group 6: Physical Identity, Specialization & Conditioning --------------

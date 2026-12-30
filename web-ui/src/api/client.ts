@@ -104,6 +104,25 @@ export interface WrestlerIntent {
   resolution_note: string | null;
 }
 
+export interface ManagerPromoResult {
+  content: string;
+  manager_name: string;
+  client_name: string;
+  target_name: string | null;
+  promo_type: string;
+  quality_rating: number;
+  heat_generated: number;
+  archetype: string;
+}
+
+export interface StableUpdateData {
+  name?: string;
+  short_name?: string;
+  alignment?: 'face' | 'heel' | 'tweener';
+  catchphrase?: string;
+  group_finisher_name?: string;
+}
+
 export interface FederationIntents {
   federation_id: string;
   pending_count: number;
@@ -211,7 +230,47 @@ export interface WorkshopTitle {
   weight_class: string | null;
   is_tag_team: boolean;
   prestige: number;
+  current_holder_id?: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
   holder_name: string | null;
+  holder2_name?: string | null;
+  holder_team_name?: string | null;
+}
+
+export interface AwardTitleRequest {
+  wrestler_id?: string | null;
+  wrestler2_id?: string | null;
+  tag_team_id?: string | null;
+}
+
+export interface TagTeam {
+  id: string;
+  world_id: string;
+  name: string;
+  wrestler1_id: string;
+  wrestler1_name: string | null;
+  wrestler2_id: string;
+  wrestler2_name: string | null;
+  team_chemistry: number;
+  team_finisher_name: string | null;
+  wins: number;
+  losses: number;
+  formed_date: string | null;
+  dissolved_date: string | null;
+  is_active: boolean;
+}
+
+export interface CreateTagTeamRequest {
+  name: string;
+  wrestler1_id: string;
+  wrestler2_id: string;
+  team_finisher_name?: string | null;
+}
+
+export interface UpdateTagTeamRequest {
+  name?: string;
+  team_finisher_name?: string | null;
 }
 
 export interface WorkshopView {
@@ -1337,6 +1396,17 @@ export interface LiveTonight {
 
 export type LiveReaction = 'cheer' | 'boo' | 'fire' | 'sleep';
 
+export interface MatchChantData {
+  match_id: string;
+  crowd_heat: number;
+  rating: number | null;
+  finish_type: string | null;
+  is_title_match: boolean;
+  stipulation: string | null;
+  winner_name: string | null;
+  fan_mix?: Record<string, number> | null;
+}
+
 export interface LiveSegment {
   segment_id: string;
   position: number;
@@ -1345,6 +1415,7 @@ export interface LiveSegment {
   status: 'done' | 'next' | 'waiting';
   rating: number | null;
   crowd: string | null;
+  crowd_reaction?: string | null;
   audible: string | null;
   reactions: Partial<Record<LiveReaction, number>>;
   your_reaction: LiveReaction | null;
@@ -1352,6 +1423,9 @@ export interface LiveSegment {
   winner?: string | null;
   finish?: string | null;
   highlights?: string[];
+  story?: MatchStory | null;
+  order?: MatchOrder | null;
+  chant?: MatchChantData | null;
 }
 
 /** Something that went wrong between two segments. The show waits for the promoter's answer. */
@@ -1380,6 +1454,9 @@ export interface LiveShow {
   reactions: LiveReaction[];
   you_run_it: boolean;
   bench?: { wrestler_id: string; name: string }[];
+  quarter_hours?: QuarterHourPoint[] | null;
+  house_report?: HouseShowReport | null;
+  hype?: HypePackage[];
 }
 
 export interface LiveAudible {
@@ -1493,7 +1570,12 @@ export interface ShowPageSegment {
   faces?: Portrait[];
   rating?: number | null;
   winners?: string[];
+  winner_ids?: string[];
   finish?: string | null;
+  crowd_reaction?: string | null;
+  story?: MatchStory | null;
+  order?: MatchOrder | null;
+  chant?: MatchChantData | null;
   /** What's on the line: Loser Leaves Town, Career vs Career or Hair vs Hair. */
   stakes?: string | null;
   /** What the stakes did, once the match is over. */
@@ -1533,9 +1615,12 @@ export interface ShowPage {
   overall_rating: number | null;
   attendance: number | null;
   segments: ShowPageSegment[];
-  title_changes: { championship_id: string; championship: string; new_champion: string }[];
-  star_of_the_night: { names: string[]; match: string; rating: number } | null;
+  title_changes: { championship_id: string; championship: string; new_champion: string; new_champion_id?: string }[];
+  star_of_the_night: { names: string[]; wrestler_ids?: string[]; match: string; rating: number } | null;
   poster: PosterData;
+  quarter_hours?: QuarterHourPoint[] | null;
+  house_report?: HouseShowReport | null;
+  hype?: HypePackage[];
 }
 
 export interface TitlePage {
@@ -1615,6 +1700,7 @@ export interface WrestlerPage {
   second_career?: { job: string; federation: string; since: string } | null;
   hometown: string | null;
   federation: string | null;
+  federation_id?: string | null;
   is_injured: boolean;
   finisher: string | null;
   signatures?: string[];
@@ -1656,6 +1742,59 @@ export interface HypePackage {
   source: 'llm' | 'template' | string;
 }
 
+export interface StorylineParticipant {
+  wrestler_id: string;
+  wrestler_name?: string;
+  role: string;
+}
+
+export type StorylineParticipantInput = {
+  wrestler_id: string;
+  role?: string;
+} | string;
+
+export interface StorylineBlowoff {
+  match_id?: string;
+  winner_id?: string;
+  loser_id?: string;
+  rating?: number;
+  heat?: number;
+  date?: string;
+  winner_popularity?: number;
+  loser_popularity?: number;
+  loser_protected?: boolean;
+}
+
+export interface Storyline {
+  id: string;
+  world_id: string;
+  federation_id: string | null;
+  name: string;
+  storyline_type: string;
+  status: string;
+  description: string | null;
+  heat: number;
+  start_date: string | null;
+  end_date: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
+  blowoff?: StorylineBlowoff | null;
+  handshake?: { date: string; until: string } | null;
+  handshake_until?: string | null;
+  participants: StorylineParticipant[];
+}
+
+export interface StorylineUpdateRequest {
+  status?: string;
+  heat_boost?: number;
+  name?: string;
+  description?: string;
+  storyline_type?: string;
+  planned_blowoff?: string;
+  resolution?: string;
+  participants?: StorylineParticipantInput[];
+}
+
 export type FeudTemplateKind = 'revenge' | 'jealousy' | 'underdog' | 'betrayal';
 
 export interface FeudPlanBeat {
@@ -1681,16 +1820,23 @@ export interface FeudPlan {
 
 export interface FeudStory {
   storyline_id: string;
+  world_id?: string | null;
   name: string;
   status: string;
   heat: number;
   storyline_type: string;
+  federation_id?: string | null;
+  description?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
   start_date: string | null;
   end_date: string | null;
   sides: { wrestler_id: string; name: string }[];
+  participants?: StorylineParticipant[];
   record: Record<string, number>;
   beats: FeudBeat[];
   packages: { show_id: string; show_name: string; date: string; text: string; source: string }[];
+  can_edit?: boolean;
   plan?: FeudPlan | null;
 }
 
@@ -2338,7 +2484,53 @@ export interface CareerMemory {
   period_end: string;
   summary: string;
   salient: Record<string, unknown>;
-  source: 'template' | 'llm';
+  source: 'template' | 'llm' | 'player';
+}
+
+export interface WrestlerVoiceStyle {
+  vocabulary: string;
+  cadence: string;
+  promo_tempo: string;
+  speech_patterns: string[];
+  catchphrases: string[];
+}
+
+export interface WrestlerBackstory {
+  wrestling_motivation: string;
+  pre_wrestling_career: string;
+  origin_story: string;
+  family_situation: string;
+}
+
+export interface WrestlerPersona {
+  wrestler_id: string;
+  name: string;
+  voice_style: WrestlerVoiceStyle;
+  backstory: WrestlerBackstory;
+  options: {
+    vocabularies: string[];
+    cadences: string[];
+    promo_tempos: string[];
+    speech_patterns: string[];
+  };
+}
+
+export interface WrestlerPersonaUpdate {
+  voice_style?: Partial<WrestlerVoiceStyle>;
+  backstory?: Partial<WrestlerBackstory>;
+}
+
+export interface CommentaryTeam {
+  pbp: { name: string; style: 'measured' | 'excitable' | 'old-school' };
+  color: { name: string; style: 'analytical' | 'bombastic' | 'dry'; lean: 'heel' | 'face' };
+}
+
+export interface CommentaryTeamResponse {
+  federation_id: string;
+  team: CommentaryTeam;
+  pbp_styles: string[];
+  color_styles: string[];
+  leans: string[];
 }
 
 export interface CareerSoFar {
@@ -2627,6 +2819,71 @@ export interface WrestlerGoal {
   progress: number;
 }
 
+export interface CareerHubFederation {
+  id: string;
+  name: string;
+  short_name?: string | null;
+  prestige: number;
+}
+
+export interface CareerHubContract {
+  id: string;
+  status: string;
+  salary_weekly: number;
+  start_date: string;
+  end_date?: string | null;
+  is_exclusive: boolean;
+}
+
+export interface CareerHubChampionship {
+  id: string;
+  name: string;
+  prestige: number;
+  defenses: number;
+}
+
+export interface CareerHubRival {
+  id: string;
+  name: string;
+}
+
+export interface CareerHubStoryline {
+  id: string;
+  name: string;
+  storyline_type: string;
+  status: string;
+  heat: number;
+  rivals: CareerHubRival[];
+}
+
+export interface CareerHubShow {
+  id: string;
+  name: string;
+  show_type: string;
+  game_date: string;
+  venue?: string | null;
+  is_booked: boolean;
+  match_id?: string | null;
+  opponents: string[];
+}
+
+export interface CareerHubPromoEvent {
+  id: number;
+  game_date: string;
+  description: string;
+}
+
+export interface CareerHubResponse {
+  wrestler_id: string;
+  federation: CareerHubFederation | null;
+  contract: CareerHubContract | null;
+  championships: CareerHubChampionship[];
+  win_loss: { wins: number; losses: number; draws: number };
+  active_storylines: CareerHubStoryline[];
+  upcoming_shows: CareerHubShow[];
+  recent_promos: CareerHubPromoEvent[];
+}
+
 export interface PlayerOptions {
   player_type: PlayerType;
   /** A promoter who works for somebody else's promotion. */
@@ -2767,7 +3024,15 @@ export interface Tournament extends TournamentSummary {
 export interface Championship {
   id: string;
   name: string;
+  division?: string;
+  is_tag_team?: boolean;
+  weight_class?: string | null;
   current_holder_id: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
+  current_holder_team_name?: string | null;
+  holder_name?: string | null;
+  holder2_name?: string | null;
   prestige: number;
   prestige_label?: string;
   defenses: number;
@@ -2779,9 +3044,15 @@ export interface ChampionshipReign {
   id: number;
   wrestler_id: string;
   wrestler_name: string | null;
+  wrestler2_id?: string | null;
+  wrestler2_name?: string | null;
+  tag_team_id?: string | null;
+  tag_team_name?: string | null;
   reign_start: string;
   reign_end: string | null;
   defenses: number;
+  how_won?: string | null;
+  how_lost?: string | null;
 }
 
 export interface StatRange { low: number; high: number }
@@ -2832,6 +3103,88 @@ interface MatchupHistory {
   other_wins: number;
   avg_match_rating: number;
   best_match_rating: number;
+}
+
+export interface WorldAnalyticsSummary {
+  world_id: string;
+  name: string;
+  game_date: string;
+  tick: number;
+  federations: number;
+  wrestlers: number;
+  active_contracts: number;
+  shows_completed: number;
+  total_matches: number;
+  active_storylines: number;
+  error?: string;
+}
+
+export interface FederationHealthAnalytics {
+  federation_id: string;
+  name: string;
+  roster_count: number;
+  balance: number;
+  shows_completed: number;
+  avg_show_rating: number;
+  avg_tv_rating: number;
+  avg_gate_revenue: number;
+  total_gate_revenue: number;
+}
+
+export interface MatchQualityDistribution {
+  total_matches: number;
+  avg_rating?: number;
+  min_rating?: number;
+  max_rating?: number;
+  distribution: Record<string, number>;
+}
+
+export type LeaderboardMetric = 'win_rate' | 'avg_match_rating' | 'total_matches' | 'wins';
+
+export interface LeaderboardEntry {
+  wrestler_id: string;
+  name: string;
+  total_matches: number;
+  wins: number;
+  win_rate: number;
+  avg_match_rating: number;
+}
+
+export interface WrestlerRecentMatch {
+  match_id: string;
+  match_type: string;
+  result: 'win' | 'loss' | 'draw';
+  rating: number | null;
+  crowd_heat: number | null;
+}
+
+export interface WrestlerPerformanceAnalytics {
+  wrestler_id: string;
+  name: string;
+  total_matches: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_rate: number;
+  avg_match_rating: number;
+  best_match_rating: number;
+  recent_matches: WrestlerRecentMatch[];
+}
+
+export interface ServerLLMUsageSummary {
+  request_count?: number;
+  total_prompt_tokens?: number;
+  total_completion_tokens?: number;
+  total_tokens?: number;
+  total_cost_usd?: number;
+  lifetime_request_count?: number;
+  lifetime_cost_usd?: number;
+  soft_limit_usd?: number;
+  hard_limit_usd?: number;
+  is_over_soft_limit?: boolean;
+  total_calls?: number;
+  total_cost?: number;
+  error?: string;
 }
 
 interface WorldShowsPage {
@@ -3023,10 +3376,38 @@ export interface LLMSettingsUpdate {
   big_nights?: BigNights;
 }
 
+export interface LLMSettingsResponse {
+  world_id: string;
+  settings: LLMSettings;
+  modes: LLMMode[];
+  features: string[];
+  key_moment_features: string[];
+  server_enabled: boolean;
+}
+
+export interface LLMProviderProbe {
+  provider: string;
+  model: string;
+  configured: boolean;
+  reachable: boolean;
+  latency_ms: number | null;
+  detail: string | null;
+}
+
+export interface LLMTestResult {
+  world_id: string;
+  server_enabled: boolean;
+  configured_provider: string;
+  active_provider: string | null;
+  ok: boolean;
+  providers: LLMProviderProbe[];
+}
+
 export interface LLMUsageDay {
   date: string;
   calls: number;
   cost_usd: number;
+  refused_calls?: number;
   by_feature: Record<string, { calls: number; cost_usd: number }>;
   /** Calls to a model the price table doesn't know, charged at its top rate. */
   unpriced_calls?: number;
@@ -3340,21 +3721,35 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
-  return localStorage.getItem('token');
-}
+const AUTH_NO_REFRESH_PATHS = new Set([
+  `${API_BASE}/auth/login`,
+  `${API_BASE}/auth/register`,
+  `${API_BASE}/auth/refresh`,
+]);
 
 /** Fired when a new access token replaces an expired one, so the live feed can reconnect with it. */
 export const SESSION_REFRESHED = 'llmfed:session-refreshed';
 
+/** Fired when a signed-in session cannot be renewed after a 401 and must sign out. */
+export const SESSION_EXPIRED = 'llmfed:session-expired';
+
+function getToken(): string | null {
+  return localStorage.getItem('token');
+}
+
 export function saveSession(session: { access_token: string; refresh_token?: string }): void {
-  localStorage.setItem('token', session.access_token);
-  if (session.refresh_token) localStorage.setItem('refreshToken', session.refresh_token);
+  if (typeof localStorage.setItem === 'function') {
+    localStorage.setItem('token', session.access_token);
+    if (session.refresh_token) localStorage.setItem('refreshToken', session.refresh_token);
+    else if (typeof localStorage.removeItem === 'function') localStorage.removeItem('refreshToken');
+  }
 }
 
 export function clearSession(): void {
-  localStorage.removeItem('token');
-  localStorage.removeItem('refreshToken');
+  if (typeof localStorage.removeItem === 'function') {
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
+  }
 }
 
 let refreshing: Promise<boolean> | null = null;
@@ -3370,7 +3765,10 @@ function refreshSession(): Promise<boolean> {
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
     if (!res.ok) {
-      if (res.status === 401) localStorage.removeItem('refreshToken');
+      if (res.status === 401) {
+        clearSession();
+        globalThis.dispatchEvent?.(new Event(SESSION_EXPIRED));
+      }
       return false;
     }
     const renewed = await res.json();
@@ -3395,9 +3793,15 @@ async function signedFetch(path: string, options: RequestInit = {}): Promise<Res
     return fetch(path, { ...options, headers });
   };
   const res = await send();
-  if (res.status !== 401 || !sent || path === `${API_BASE}/auth/login`) return res;
+  if (res.status !== 401 || !sent || AUTH_NO_REFRESH_PATHS.has(path.split('?')[0])) return res;
   // Another call may have renewed the sign-in while this one was on its way.
-  return getToken() !== sent || await refreshSession() ? send() : res;
+  if (getToken() !== sent) return send();
+  if (!localStorage.getItem('refreshToken')) {
+    clearSession();
+    globalThis.dispatchEvent?.(new Event(SESSION_EXPIRED));
+    return res;
+  }
+  return await refreshSession() ? send() : res;
 }
 
 async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -3456,6 +3860,11 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
+  refreshToken: (refreshToken: string) =>
+    request<{ access_token: string; refresh_token: string; token_type: string }>('/auth/refresh', {
+      method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+    }),
+
   changePassword: (data: { current_password: string; new_password: string }) =>
     request<{ access_token: string; refresh_token?: string; user: User }>('/auth/password', {
       method: 'POST', body: JSON.stringify(data),
@@ -3467,6 +3876,12 @@ export const api = {
     }),
 
   getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
+
+  generateApiKey: () =>
+    request<{ api_key: string; message: string }>('/auth/api-key', { method: 'POST' }),
+
+  revokeApiKey: () =>
+    request<{ message: string }>('/auth/api-key', { method: 'DELETE' }),
 
   // Worlds
   createNewGame: (data: {
@@ -3643,6 +4058,9 @@ export const api = {
   getWrestlerGoals: (wrestlerId: string) =>
     request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
 
+  getWrestlerHub: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<CareerHubResponse>(`/worlds/${worldId}/wrestlers/${wrestlerId}/hub`, { signal }),
+
   // Actions
   submitAction: (worldId: string, actionType: string, actionData: Record<string, unknown>) =>
     request<PlayerAction>(`/worlds/${worldId}/actions`, {
@@ -3708,7 +4126,7 @@ export const api = {
     if (status) params.set('status', status);
     if (federationId) params.set('federation_id', federationId);
     const query = params.toString();
-    return request<any[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
+    return request<Storyline[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
   },
 
   respectHandshake: (federationId: string, storylineId: string) =>
@@ -3721,12 +4139,12 @@ export const api = {
     wrestler_ids: string[]; storyline_type?: string;
     name?: string; description?: string; federation_id?: string;
   }) =>
-    request<any>(`/worlds/${worldId}/storylines`, {
+    request<Storyline>(`/worlds/${worldId}/storylines`, {
       method: 'POST', body: JSON.stringify(data),
     }),
 
-  advanceStoryline: (storylineId: string, data: { status?: string; heat_boost?: number }) =>
-    request<any>(`/storylines/${storylineId}`, {
+  advanceStoryline: (storylineId: string, data: StorylineUpdateRequest) =>
+    request<Storyline>(`/storylines/${storylineId}`, {
       method: 'PATCH', body: JSON.stringify(data),
     }),
 
@@ -3764,10 +4182,57 @@ export const api = {
   getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
     request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
 
+  getWorldAnalyticsSummary: (worldId: string, signal?: AbortSignal) =>
+    request<WorldAnalyticsSummary>(`/analytics/world/${encodeURIComponent(worldId)}/summary`, { signal }),
+
+  getWrestlerPerformance: (worldId: string, wrestlerId: string, limit?: number, signal?: AbortSignal) => {
+    const query = limit != null ? `?${new URLSearchParams({ limit: String(limit) })}` : '';
+    return request<WrestlerPerformanceAnalytics>(
+      `/analytics/world/${encodeURIComponent(worldId)}/wrestler/${encodeURIComponent(wrestlerId)}${query}`,
+      { signal },
+    );
+  },
+
+  getFederationHealth: (worldId: string, federationId: string, signal?: AbortSignal) =>
+    request<FederationHealthAnalytics>(
+      `/analytics/world/${encodeURIComponent(worldId)}/federation/${encodeURIComponent(federationId)}`,
+      { signal },
+    ),
+
+  getMatchQuality: (worldId: string, federationId?: string | null, signal?: AbortSignal) => {
+    const query = federationId ? `?${new URLSearchParams({ federation_id: federationId })}` : '';
+    return request<MatchQualityDistribution>(
+      `/analytics/world/${encodeURIComponent(worldId)}/match-quality${query}`,
+      { signal },
+    );
+  },
+
+  getServerLLMUsage: (signal?: AbortSignal) =>
+    request<ServerLLMUsageSummary>('/analytics/llm-usage', { signal }),
+
+  getAnalyticsLeaderboard: (
+    worldId: string,
+    metric: LeaderboardMetric = 'win_rate',
+    limit = 10,
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ metric, limit: String(limit) });
+    return request<LeaderboardEntry[]>(
+      `/analytics/world/${encodeURIComponent(worldId)}/leaderboard?${params}`,
+      { signal },
+    );
+  },
+
   reorderCard: (showId: string, segmentOrder: string[]) =>
     request<any>(`/shows/${encodeURIComponent(showId)}/card/order`, {
       method: 'PATCH',
       body: JSON.stringify({ segment_order: segmentOrder }),
+    }),
+
+  updateShowSegment: (showId: string, segmentId: string, data: SegmentUpdate) =>
+    request<any>(`/shows/${encodeURIComponent(showId)}/segments/${encodeURIComponent(segmentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
     }),
 
   removeShowSegment: (showId: string, segmentId: string) =>
@@ -3857,8 +4322,15 @@ export const api = {
   getWrestlerManager: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}/manager`),
 
-  generateManagerPromo: (managerId: string, clientId: string, targetId?: string) =>
-    request<any>(`/managers/${managerId}/promo?client_wrestler_id=${clientId}${targetId ? `&target_wrestler_id=${targetId}` : ''}`),
+  generateManagerPromo: (managerId: string, clientId: string, targetId?: string, promoType?: string) => {
+    const params = new URLSearchParams({ client_wrestler_id: clientId });
+    if (targetId) params.set('target_wrestler_id', targetId);
+    if (promoType) params.set('promo_type', promoType);
+    return request<ManagerPromoResult>(
+      `/managers/${encodeURIComponent(managerId)}/promo?${params}`,
+      { method: 'POST' },
+    );
+  },
 
   // Stables / Factions
   listStables: (worldId: string, federationId?: string) =>
@@ -3882,7 +4354,21 @@ export const api = {
     }),
 
   removeStableMember: (stableId: string, wrestlerId: string) =>
-    request<void>(`/stables/${stableId}/members/${wrestlerId}`, { method: 'DELETE' }),
+    request<void>(
+      `/stables/${encodeURIComponent(stableId)}/members/${encodeURIComponent(wrestlerId)}`,
+      { method: 'DELETE' },
+    ),
+
+  updateStableMemberRole: (stableId: string, wrestlerId: string, newRole: string) =>
+    request<{ wrestler_id: string; role: string }>(
+      `/stables/${encodeURIComponent(stableId)}/members/${encodeURIComponent(wrestlerId)}/role`,
+      { method: 'PATCH', body: JSON.stringify({ new_role: newRole }) },
+    ),
+
+  updateStable: (stableId: string, data: StableUpdateData) =>
+    request<any>(`/stables/${encodeURIComponent(stableId)}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
 
   getWrestlerStable: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}/stable`),
@@ -3951,8 +4437,14 @@ export const api = {
     ),
 
   // Per-world LLM settings and spend
-  getLLMUsage: (worldId: string, signal?: AbortSignal) =>
-    request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+  getLLMSettings: (worldId: string, signal?: AbortSignal) =>
+    request<LLMSettingsResponse>(`/worlds/${encodeURIComponent(worldId)}/llm-settings`, { signal }),
+
+  getLLMUsage: (worldId: string, signal?: AbortSignal, days?: number) =>
+    request<LLMUsageReport>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-usage${days ? `?days=${encodeURIComponent(String(days))}` : ''}`,
+      { signal },
+    ),
 
   getSpendForecast: (worldId: string, signal?: AbortSignal) =>
     request<SpendForecast>(`/worlds/${encodeURIComponent(worldId)}/llm-spend-forecast`, { signal }),
@@ -3961,6 +4453,12 @@ export const api = {
     request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
       `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
       { method: 'PUT', body: JSON.stringify(update) },
+    ),
+
+  testLLMConnection: (worldId: string) =>
+    request<LLMTestResult>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-test`,
+      { method: 'POST' },
     ),
 
   // Wrestler requests to the booker (Locker Room)
@@ -3977,6 +4475,33 @@ export const api = {
 
   getWrestlerCareer: (wrestlerId: string, signal?: AbortSignal) =>
     request<CareerSoFar>(`/wrestlers/${encodeURIComponent(wrestlerId)}/career`, { signal }),
+
+  updateWrestlerMemory: (wrestlerId: string, memoryId: string, summary: string) =>
+    request<CareerMemory>(
+      `/wrestlers/${encodeURIComponent(wrestlerId)}/career/memories/${encodeURIComponent(memoryId)}`,
+      { method: 'PATCH', body: JSON.stringify({ summary }) },
+    ),
+
+  getWrestlerPersona: (wrestlerId: string, signal?: AbortSignal) =>
+    request<WrestlerPersona>(`/wrestlers/${encodeURIComponent(wrestlerId)}/persona`, { signal }),
+
+  updateWrestlerPersona: (wrestlerId: string, update: WrestlerPersonaUpdate) =>
+    request<WrestlerPersona>(`/wrestlers/${encodeURIComponent(wrestlerId)}/persona`, {
+      method: 'PUT',
+      body: JSON.stringify(update),
+    }),
+
+  getCommentaryTeam: (federationId: string, signal?: AbortSignal) =>
+    request<CommentaryTeamResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-team`,
+      { signal },
+    ),
+
+  updateCommentaryTeam: (federationId: string, team: CommentaryTeam) =>
+    request<CommentaryTeamResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-team`,
+      { method: 'PUT', body: JSON.stringify(team) },
+    ),
 
   resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
@@ -4853,6 +5378,36 @@ export const api = {
       `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/retire`,
       { method: 'POST' }),
 
+  vacateTitle: (federationId: string, titleId: string) =>
+    request<WorkshopView & { title: WorkshopTitle }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/vacate`,
+      { method: 'POST' }),
+
+  awardTitle: (federationId: string, titleId: string, data: AwardTitleRequest) =>
+    request<WorkshopView & { title: WorkshopTitle }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/award`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  getTagTeams: (federationId: string, signal?: AbortSignal) =>
+    request<TagTeam[] | { teams?: TagTeam[] }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams`,
+      { signal }).then(res => (Array.isArray(res) ? res : (res.teams ?? []))),
+
+  createTagTeam: (federationId: string, data: CreateTagTeamRequest) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  updateTagTeam: (federationId: string, teamId: string, data: UpdateTagTeamRequest) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams/${encodeURIComponent(teamId)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }),
+
+  disbandTagTeam: (federationId: string, teamId: string) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams/${encodeURIComponent(teamId)}/disband`,
+      { method: 'POST' }),
+
   exportRoster: (federationId: string) =>
     request<RosterFile>(`/federations/${encodeURIComponent(federationId)}/roster/export`),
 
@@ -5044,8 +5599,30 @@ export const api = {
     request<WatchedWorld[]>('/watching', { signal }),
 };
 
+export interface SegmentUpdate {
+  participant_ids?: string[];
+  match_type?: string;
+  stipulation?: string | null;
+  is_title_match?: boolean;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
+  wrestler_id?: string;
+  target_wrestler_id?: string | null;
+  promo_type?: string;
+  turn_wrestler_id?: string | null;
+  turn_alignment?: 'face' | 'heel' | null;
+  angle_kind?: AngleKind;
+  partners?: string[] | null;
+  against?: string[] | null;
+  ends?: 'clean' | 'brawl' | null;
+  surprise?: boolean;
+  description?: string | null;
+  planned_duration_minutes?: number;
+}
+
 export interface CardDraftSegment {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   reason: string;
   participants?: { id: string; name: string }[];
   match_type?: string;
@@ -5059,6 +5636,11 @@ export interface CardDraftSegment {
   request_id?: string | null;
   wrestler_id?: string;
   wrestler_name?: string;
+  angle_kind?: AngleKind | null;
+  target_wrestler_id?: string | null;
+  target_wrestler_name?: string | null;
+  surprise?: boolean;
+  surprise_type?: string | null;
 }
 
 export interface CardDraft {
@@ -5081,7 +5663,7 @@ export interface DraftOrders {
 }
 
 export interface CardDraftBooking {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   participant_ids?: string[];
   match_type?: string;
   stipulation?: string | null;
@@ -5091,6 +5673,9 @@ export interface CardDraftBooking {
   planned_finish?: string | null;
   request_id?: string | null;
   wrestler_id?: string;
+  angle_kind?: AngleKind | null;
+  target_wrestler_id?: string | null;
+  surprise?: boolean;
 }
 
 export interface AdvanceJob {

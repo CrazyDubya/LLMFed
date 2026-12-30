@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.ticker_query_helpers import get_federation_roster
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, RivalCallDB, RivalPromoterDB, RivalStandingDB, ShowDB, WorldDB,
 )
@@ -111,8 +112,13 @@ def _ring(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandin
         kind, topic = "complaint", dict(fresh[-1])
         said = {"reason": topic["reason"].replace(" about us", " about me").replace(" our ", " my ")}
     elif (st.regard or 0) >= OFFER_REGARD and roll < OFFER_ODDS + max(0, st.regard or 0) / 500:
-        stars = sorted((w for w in rival_service._roster(db, st.player_federation_id) if not w.is_injured),
-                       key=lambda w: (-(w.popularity or 0), w.name))[:5]
+        stars = sorted(
+            (w for w in get_federation_roster(
+                db, st.player_federation_id, active_only=True, exclude_loans=True,
+                order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+            ) if not w.is_injured),
+            key=lambda w: (-(w.popularity or 0), w.name),
+        )[:5]
         if not stars:
             return None
         who = random.choice(stars)
@@ -217,12 +223,17 @@ def _pay(payer: GameFederationDB, payee: GameFederationDB, amount: float) -> Non
 
 def _answer_offer(db: Session, world: WorldDB, call: RivalCallDB, choice: str, person: RivalPromoterDB,
                   me: GameFederationDB, them: GameFederationDB) -> tuple[int, str]:
-    from game_service import rival_service
     if choice == "pass":
         return TURN_DOWN_REGARD, f"{person.name} will ask someone else."
     topic = dict(call.topic or {})
     who = db.get(GameWrestlerDB, topic["wrestler_id"])
-    if who is None or who.is_injured or who.id not in {w.id for w in rival_service._roster(db, me.id)}:
+    roster_ids = {
+        w.id for w in get_federation_roster(
+            db, me.id, active_only=True, exclude_loans=True,
+            order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+        )
+    }
+    if who is None or who.is_injured or who.id not in roster_ids:
         raise CallError(f"{topic['wrestler']} can't make it any more; turn the offer down")
     if choice == "more":
         with rng.seeded(rng.world_seed(world), f"rival_more:{call.game_date}:{stable_key(them.id)}:{stable_key(me.id)}", world.id):

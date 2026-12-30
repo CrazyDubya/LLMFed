@@ -1,6 +1,7 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ShowSummary } from '../../api/client';
 import { Badge, EmptyState } from '../../components/ui';
+import { formatDollars } from '../../utils/currency';
 import { whenLabel } from '../../utils/showDates';
 
 type ListedShow = Pick<ShowSummary, 'id' | 'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed'
@@ -31,7 +32,7 @@ export default function ShowsList({ shows, today, bookFormId }: {
     <div className="space-y-6">
       <section aria-labelledby="upcoming-shows" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="upcoming-shows" className="text-lg font-semibold text-white">Coming up</h2>
+          <h2 id="upcoming-shows" className="heading-display text-lg font-semibold text-white">Coming up</h2>
           {empty > 0 && (
             <p className="text-sm text-red-300">
               {empty === 1 ? '1 show has' : `${empty} shows have`} nothing booked yet.
@@ -49,7 +50,7 @@ export default function ShowsList({ shows, today, bookFormId }: {
 
       {past.length > 0 && (
         <section aria-labelledby="past-shows" className="space-y-3">
-          <h2 id="past-shows" className="text-lg font-semibold text-white">Past shows</h2>
+          <h2 id="past-shows" className="heading-display text-lg font-semibold text-white">Past shows</h2>
           {past.map(show => <PastShow key={show.id} show={show} />)}
         </section>
       )}
@@ -112,9 +113,9 @@ function PastShow({ show }: { show: ListedShow }) {
             <div className="text-amber-400">Rating: {show.overall_rating}</div>
             <div className="text-gray-400">Attendance: {show.attendance?.toLocaleString()}</div>
             {show.gate_revenue != null && (
-              <div className="text-green-400">${show.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
+              <div className="text-green-400">{formatDollars(show.gate_revenue)}</div>
             )}
-            {show.venue_cost != null && <div className="text-gray-400">Room cost: ${show.venue_cost.toLocaleString()}</div>}
+            {show.venue_cost != null && <div className="text-gray-400">Room cost: {formatDollars(show.venue_cost)}</div>}
           </div>
         ) : (
           <span className="text-sm text-gray-400">Waiting to run</span>

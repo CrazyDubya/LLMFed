@@ -36,11 +36,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import aliased
 
 from game_service import divisions
+from game_service.ticker_query_helpers import get_match_competitor_wrestlers
 from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
     GameFederationDB,
-    GameWrestlerDB,
     MatchDB,
     MatchParticipantDB,
     ShowDB,
@@ -70,12 +70,10 @@ LAST_NAMES = (
 PBP_STYLES = ("measured", "excitable", "old-school")
 COLOR_STYLES = ("analytical", "bombastic", "dry")
 LEANS = ("heel", "face")
+MAX_ANNOUNCER_NAME_CHARS = 60
 
-_LOCKS = tuple(threading.Lock() for _ in range(64))
-
-
-def _lock_for(match_id: str) -> threading.Lock:
-    return _LOCKS[hash(match_id) % len(_LOCKS)]
+_in_flight_guard = threading.Lock()
+_in_flight: Dict[str, threading.Event] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +110,35 @@ def team_for_federation(fed: GameFederationDB) -> Dict[str, Dict[str, str]]:
     if not _valid_team(fed.commentary_team):
         fed.commentary_team = make_team(fed.id)
     return fed.commentary_team
+
+
+def update_team(
+    fed: GameFederationDB,
+    pbp_name: str,
+    pbp_style: str,
+    color_name: str,
+    color_style: str,
+    color_lean: str,
+) -> Dict[str, Dict[str, str]]:
+    """Validate and save a federation's custom commentary booth."""
+    pbp_clean = " ".join((pbp_name or "").split())
+    color_clean = " ".join((color_name or "").split())
+    if not pbp_clean or len(pbp_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Play-by-play announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if not color_clean or len(color_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Color announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if pbp_style not in PBP_STYLES:
+        raise ValueError(f"Play-by-play style must be one of {', '.join(PBP_STYLES)}")
+    if color_style not in COLOR_STYLES:
+        raise ValueError(f"Color style must be one of {', '.join(COLOR_STYLES)}")
+    if color_lean not in LEANS:
+        raise ValueError(f"Color lean must be one of {', '.join(LEANS)}")
+    team = {
+        "pbp": {"name": pbp_clean, "style": pbp_style},
+        "color": {"name": color_clean, "style": color_style, "lean": color_lean},
+    }
+    fed.commentary_team = team
+    return team
 
 
 def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFederationDB]]:
@@ -158,15 +185,6 @@ class _Context:
         return others[0] if self.winner_id and others else None
 
 
-def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
     involved: Dict[str, set] = {a: set(), b: set()}
     for storyline_id, wrestler_id in db.query(
@@ -198,7 +216,7 @@ def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
 
 
 def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context:
-    wrestlers = _competitors(db, match)
+    wrestlers = get_match_competitor_wrestlers(db, match.id)
     ctx = _Context(
         names={w.id: w.name for w in wrestlers},
         alignments={w.id: (w.alignment or "face") for w in wrestlers},
@@ -533,7 +551,7 @@ def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str,
 def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                      fed: Optional[GameFederationDB] = None, allow_llm: bool = True) -> Dict[str, Any]:
     """Write the booth's lines for a completed match. Stores nothing by itself."""
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     if show is None and fed is None:
         show, fed = match_show(db, match)
@@ -555,7 +573,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     by_spot = template
 
     if allow_llm and indices and llm_policy.allowed("commentary"):
-        reply = character_agent._llm_call(
+        reply = llm_client.llm_call(
             SYSTEM_PROMPT, _llm_prompt(log, indices, ctx, team), fallback="",
             temperature=0.9, max_tokens=1000, feature="commentary",
         )
@@ -588,29 +606,66 @@ def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                       commit: bool = False) -> Optional[Dict[str, Any]]:
     """The match's commentary, written once and stored.
 
-    Safe to call from several requests at once: a per-match lock keeps one
-    process from writing twice, and the write only lands if no other process
-    got there first. Returns ``None`` for a match that hasn't been wrestled.
+    Safe to call from several requests at once: per-match single-flight
+    coordination keeps one process from calling the LLM twice for the same
+    match while allowing distinct matches to run concurrently, and the write
+    only lands if no other process got there first. Returns ``None`` for a
+    match that hasn't been wrestled.
     """
     if match.commentary:
         return match.commentary
     if not match.is_completed:
         return None
-    with _lock_for(match.id):
-        stored = db.query(MatchDB.commentary).filter(MatchDB.id == match.id).scalar()
-        if stored:
+    match_id = match.id
+    while True:
+        with _in_flight_guard:
+            inflight = _in_flight.get(match_id)
+            if inflight is None:
+                event = threading.Event()
+                _in_flight[match_id] = event
+                owner = True
+            else:
+                event = inflight
+                owner = False
+
+        if not owner:
+            event.wait()
+            if commit:
+                # End any pre-existing read snapshot so SQLite WAL sees the leader's commit.
+                db.rollback()
+            stored = db.query(MatchDB.commentary).filter(MatchDB.id == match_id).scalar()
+            if stored:
+                db.expire(match, ["commentary"])
+                return match.commentary
+            continue
+
+        try:
+            stored = db.query(MatchDB.commentary).filter(MatchDB.id == match_id).scalar()
+            if stored:
+                db.expire(match, ["commentary"])
+                return match.commentary
+            # Run build_commentary (and llm_client.llm_call) with no lock held.
+            data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
+            if commit:
+                # Preserve newly staged records (e.g. llm_tape entries from build_commentary)
+                # while closing the read snapshot before acquiring a write transaction in WAL mode.
+                pending_new = list(db.new)
+                db.rollback()
+                if pending_new:
+                    db.add_all(pending_new)
+            written = db.query(MatchDB).filter(
+                MatchDB.id == match_id, MatchDB.commentary.is_(None),
+            ).update({MatchDB.commentary: data}, synchronize_session=False)
+            if not written:
+                logger.debug("Commentary for match %s was written elsewhere first", match_id)
             db.expire(match, ["commentary"])
+            if commit:
+                db.commit()
             return match.commentary
-        data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
-        written = db.query(MatchDB).filter(
-            MatchDB.id == match.id, MatchDB.commentary.is_(None),
-        ).update({MatchDB.commentary: data}, synchronize_session=False)
-        if not written:
-            logger.debug("Commentary for match %s was written elsewhere first", match.id)
-        db.expire(match, ["commentary"])
-        if commit:
-            db.commit()
-        return match.commentary
+        finally:
+            with _in_flight_guard:
+                _in_flight.pop(match_id, None)
+            event.set()
 
 
 def wants_eager_commentary(show: ShowDB, match: MatchDB) -> bool:

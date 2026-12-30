@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type ShowPreset, type ShowSummary } from '../../api/client';
+import { formatDollars } from '../../utils/currency';
 import { getErrorMessage } from '../../utils/errors';
+import { Button } from '../../components/ui';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
 
@@ -147,7 +149,7 @@ export default function BookShowForm({
           await refreshShows();
         });
       }}>
-      <h2 className="text-lg font-semibold text-white">Book a new show</h2>
+      <h2 className="heading-display text-lg font-semibold text-white">Book a new show</h2>
       <fieldset disabled={pending !== null} className="space-y-3">
         <label className="block space-y-1 text-sm text-gray-300">
           <span>Show preset</span>
@@ -252,7 +254,7 @@ export default function BookShowForm({
             {market && <p className="text-sm text-gray-300">
               Demand: {market.regional_strength}/100
               {costTier && Number.isInteger(showCapacity) && showCapacity >= 100 && showCapacity <= 100000 &&
-                ` · Estimated room cost: $${costTier.venue_cost.toLocaleString()}`}
+                ` · Estimated room cost: ${formatDollars(costTier.venue_cost)}`}
             </p>}
             {market?.crowd_memory && market.crowd_memory.fill_change !== 0 && (
               <p className="text-xs text-gray-400" data-testid="crowd-memory">
@@ -295,10 +297,9 @@ export default function BookShowForm({
       </p>}
       {bookedShow?.clash_warning && <p className="text-sm text-amber-300" data-testid="ppv-clash">{bookedShow.clash_warning}</p>}
       <div className="flex justify-end">
-        <button type="submit" disabled={pending !== null || !valid}
-          className="rounded bg-amber-600 px-4 py-2 text-sm text-white enabled:hover:bg-amber-500 disabled:bg-gray-700">
+        <Button type="submit" variant="primary" disabled={pending !== null || !valid}>
           {pending === 'book' ? 'Booking Show...' : 'Book New Show'}
-        </button>
+        </Button>
       </div>
     </form>
   );

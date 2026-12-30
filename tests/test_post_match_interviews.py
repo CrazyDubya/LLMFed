@@ -190,7 +190,7 @@ def test_draft_gives_words_to_edit_and_saves_nothing(api, monkeypatch):
     def fake_llm(system, user, fallback, temperature=0.8, max_tokens=200, feature=""):
         seen["feature"] = feature
         return "I won tonight and I want more. Bring me the next one, any night you like."
-    monkeypatch.setattr("game_service.character_agent._llm_call", fake_llm)
+    monkeypatch.setattr("game_service.llm_client.llm_call", fake_llm)
     ai = as_user(OWNER).post(URL.format(show_id) + "/draft", json={"match_id": match_id, "wrestler_id": ids[0]})
     assert ai.json()["written_by"] == "ai" and seen["feature"] == "post_match"
     assert "post_match" in llm_policy.KEY_MOMENT_FEATURES

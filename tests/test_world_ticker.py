@@ -97,6 +97,11 @@ class TestWorldTicker:
         wrestlers = [GameWrestlerDB(world=world, name=f"Wrestler {i}") for i in range(4)]
         db_session.add_all([world, fed, *wrestlers])
         db_session.flush()
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         show = create_show(db_session, world.id, fed.id, "Scratch Test PPV",
                            game_date="2026-01-02", show_type="ppv")
         promo = None
@@ -425,6 +430,11 @@ class TestWorldTicker:
         db_session.add_all(wrestlers)
         db_session.flush()
         db_session.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=player.federation_id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         segment = book_match(
             db_session, show.id, world.id, [injured.id, opponent.id], planned_winner_id=opponent.id,
         )
@@ -475,6 +485,11 @@ class TestWorldTicker:
         db_session.add_all(
             WrestlerStatsDB(wrestler_id=w.id, injury_prone=0) for w in (returning, opponent)
         )
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=player.federation_id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in (returning, opponent)
+        )
+        db_session.flush()
         segment = book_match(db_session, show.id, world.id, [returning.id, opponent.id])
         db_session.commit()
         returning.is_injured = True
@@ -508,6 +523,11 @@ class TestWorldTicker:
         db_session.add_all(wrestlers)
         db_session.flush()
         db_session.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=federation.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         segment = book_match(db_session, show.id, world.id, [w.id for w in wrestlers])
         manager = ManagerDB(
             id="shared", world_id=world.id, name="Shared Manager",
@@ -630,7 +650,9 @@ class TestWorldTicker:
         assert world.current_tick == 7
         assert len(result["day_results"]) == 7
 
-    def test_failed_multi_day_tick_does_not_commit_earlier_days(self, db_session, world_with_player, monkeypatch):
+    def test_failed_multi_day_tick_commits_earlier_days_and_rolls_back_failed_day(
+        self, db_session, world_with_player, monkeypatch
+    ):
         world, _ = world_with_player
         world_id = world.id
         ticker = WorldTicker(db_session, world_id)
@@ -646,8 +668,9 @@ class TestWorldTicker:
             ticker.tick(7)
 
         db_session.rollback()
-        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-01"
-        assert db_session.get(WorldDB, world_id).current_tick == 0
+        # Each completed day commits separately; only the failing second day rolls back.
+        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-02"
+        assert db_session.get(WorldDB, world_id).current_tick == 1
 
     def test_tick_processes_player_actions(self, db_session, world_with_player):
         world, player = world_with_player

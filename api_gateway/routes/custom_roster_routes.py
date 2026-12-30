@@ -53,6 +53,12 @@ class TitleEdit(BaseModel):
     weight_class: Optional[str] = Field(default=None, max_length=20)
 
 
+class AwardTitle(BaseModel):
+    wrestler_id: Optional[str] = None
+    wrestler2_id: Optional[str] = None
+    tag_team_id: Optional[str] = None
+
+
 class RosterFile(BaseModel):
     format: str = Field(max_length=40)
     version: int
@@ -154,6 +160,36 @@ def api_retire_title(federation_id: str, championship_id: str, current_user: Tok
     title = db.get(ChampionshipDB, championship_id)
     _run(db, lambda: roster.retire_title(db, world, fed, title, _logger(db, world)))
     return roster.workshop(db, world, fed)
+
+
+@router.post("/federations/{federation_id}/championships/{championship_id}/vacate")
+def api_vacate_title(federation_id: str, championship_id: str, current_user: TokenData = Depends(get_current_user),
+                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Vacate a held title. Refused while it is on an upcoming card."""
+    world, fed = _fed(db, current_user, federation_id)
+    title = db.get(ChampionshipDB, championship_id)
+    t = _run(db, lambda: roster.vacate_title(db, world, fed, title, _logger(db, world)))
+    return {"title": roster.serialize_title(db, t), **roster.workshop(db, world, fed)}
+
+
+@router.post("/federations/{federation_id}/championships/{championship_id}/award")
+def api_award_title(federation_id: str, championship_id: str, data: AwardTitle,
+                    current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Award a title to an eligible wrestler, active tag team, or two custom co-champions."""
+    world, fed = _fed(db, current_user, federation_id)
+    title = db.get(ChampionshipDB, championship_id)
+    t = _run(
+        db,
+        lambda: roster.award_title(
+            db, world, fed, title,
+            wrestler_id=data.wrestler_id,
+            wrestler2_id=data.wrestler2_id,
+            tag_team_id=data.tag_team_id,
+            log_event=_logger(db, world),
+        ),
+    )
+    return {"title": roster.serialize_title(db, t), **roster.workshop(db, world, fed)}
 
 
 @router.get("/federations/{federation_id}/roster/export")

@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type SchoolProspect, type SchoolView } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { isSchoolView, money } from '../utils/school';
+import { isSchoolView } from '../utils/school';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface SchoolPanelProps {
   worldId: string;
@@ -31,18 +35,20 @@ const button = 'px-2 py-0.5 rounded border border-gray-700 text-[11px] text-gray
 
 /** Your wrestling school: scout the indies, train prospects, call up the ones who are ready. */
 export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
-  const [view, setView] = useState<SchoolView | null>(null);
+  const queryClient = useQueryClient();
   const [region, setRegion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getSchool(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isSchoolView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['school', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getSchool(worldId, signal);
+      return isSchoolView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -52,7 +58,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isSchoolView(data)) setView(data);
+      if (isSchoolView(data)) queryClient.setQueryData<SchoolView | null>(queryKey, data);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {
@@ -68,7 +74,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="school-heading">
       <div>
         <h3 id="school-heading" className="text-sm font-semibold text-amber-300">Wrestling school</h3>
-        <p className="text-xs text-gray-500">Budget {money(view.budget)}</p>
+        <p className="text-xs text-gray-500">Budget {formatDollars(view.budget)}</p>
       </div>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
@@ -78,7 +84,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
             Scout raw prospects on the indies and train them until they're ready for your roster.
           </p>
           <button type="button" className={button} disabled={busy} onClick={() => act(() => api.openSchool(worldId))}>
-            Open a school ({money(next.cost)}, then {money(next.weekly)} a week)
+            Open a school ({formatDollars(next.cost)}, then {formatDollars(next.weekly)} a week)
           </button>
         </div>
       )}
@@ -86,14 +92,14 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
       {s && (
         <>
           <p className="text-xs text-gray-300">
-            {s.label}: {view.enrolled.length} of {s.slots} places, {money(s.weekly)} a week, {s.graduates} called up.
+            {s.label}: {view.enrolled.length} of {s.slots} places, {formatDollars(s.weekly)} a week, {s.graduates} called up.
             {' '}Ready means {view.ready_rule.weeks} weeks and ring work above {view.ready_rule.ring}.
           </p>
           <div className="flex flex-wrap gap-2 items-center">
             {next && (
               <button type="button" className={button} disabled={busy}
                 onClick={() => act(() => api.upgradeSchool(worldId))}>
-                Upgrade to {next.label} ({money(next.cost)})
+                Upgrade to {next.label} ({formatDollars(next.cost)})
               </button>
             )}
             <label className="text-[11px] text-gray-400 flex items-center gap-1">
@@ -120,14 +126,14 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
             {view.scouting.map(o => (
               <button key={o.key} type="button" className={button} disabled={busy}
                 onClick={() => act(() => api.scoutProspects(worldId, pickedRegion, o.key))}>
-                {o.label} ({money(o.cost)})
+                {o.label} ({formatDollars(o.cost)})
               </button>
             ))}
           </div>
 
           {view.enrolled.length > 0 && (
             <div>
-              <h4 className="text-xs text-gray-400 font-semibold mb-1">In training</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold mb-1">In training</SectionHeading>
               <ul className="space-y-1">
                 {view.enrolled.map(p => (
                   <Prospect key={p.id} p={p}>
@@ -144,7 +150,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
 
           {view.scouted.length > 0 && (
             <div>
-              <h4 className="text-xs text-gray-400 font-semibold mb-1">Scouting reports</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold mb-1">Scouting reports</SectionHeading>
               <ul className="space-y-1">
                 {view.scouted.map(p => (
                   <Prospect key={p.id} p={p}>

@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../context/AuthContext';
 import { GameProvider } from '../context/GameContext';
 import CheckpointsPanel from './CheckpointsPanel';
 
 const mockNavigate = vi.fn();
-vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+vi.mock('react-router', async () => {
+  const actual = await vi.importActual<typeof import('react-router')>('react-router');
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
@@ -354,7 +354,7 @@ it('asks for a random seed when the new-seed box is left empty', async () => {
   });
 });
 
-it('opens and closes the timeline compare drawer', async () => {
+it('opens and closes the timeline compare drawer and restores focus to the opener button', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path === '/game/auth/me') {
       return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
@@ -363,11 +363,23 @@ it('opens and closes the timeline compare drawer', async () => {
   }));
   renderPanel();
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Compare timelines' }));
+  const opener = await screen.findByRole('button', { name: 'Compare timelines' });
+  fireEvent.click(opener);
   expect(screen.getByRole('dialog', { name: 'Compare timelines' })).toBeTruthy();
   expect(await screen.findByText(/You have no other worlds to compare with yet/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+
+  fireEvent.click(opener);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Close compare' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });
 
 it('says how many AI replies are kept for replays', async () => {

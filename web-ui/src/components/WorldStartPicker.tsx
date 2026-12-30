@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type CustomScenario, type ScenarioInfo } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { blankScenario } from '../utils/scenarioFile';
 import ScenarioWriter from './ScenarioWriter';
+import { cx, inputClass } from './ui';
 
 export type WorldStart =
   | { kind: 'classic' }
@@ -20,10 +22,6 @@ const optionClass = (on: boolean) =>
   `flex-1 px-3 py-2 rounded border text-sm text-left transition-colors ${
     on ? 'border-amber-500 bg-amber-950/40 text-white' : 'border-gray-700 text-gray-300 hover:border-gray-500'
   }`;
-
-function money(n: number) {
-  return `$${Math.round(n).toLocaleString()}`;
-}
 
 /** How a new world starts: random, built around a premise, a scenario with a goal, or one you write or load. */
 export default function WorldStartPicker({ value, onChange }: WorldStartPickerProps) {
@@ -74,7 +72,7 @@ export default function WorldStartPicker({ value, onChange }: WorldStartPickerPr
             value={value.premise}
             maxLength={500}
             onChange={e => onChange({ kind: 'premise', premise: e.target.value })}
-            className="w-full p-3 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none h-20 resize-none"
+            className={cx(inputClass, 'py-3 text-sm h-20 resize-none')}
             placeholder="e.g. 1987 territory days"
           />
           <div className="flex flex-wrap gap-1.5 mt-1">
@@ -102,7 +100,7 @@ export default function WorldStartPicker({ value, onChange }: WorldStartPickerPr
                   <span className="block font-semibold">{s.title}</span>
                   <span className="block text-xs text-gray-400">{s.pitch}</span>
                   <span className="block text-xs text-amber-400 mt-1">
-                    {(s.chapters ?? 1) > 1 && `${s.chapters} chapters. First `}{(s.chapters ?? 1) > 1 ? 'goal' : 'Goal'}: {s.goal} in {s.weeks} weeks · start with {money(s.start_budget)}
+                    {(s.chapters ?? 1) > 1 && `${s.chapters} chapters. First `}{(s.chapters ?? 1) > 1 ? 'goal' : 'Goal'}: {s.goal} in {s.weeks} weeks · start with {formatDollars(s.start_budget)}
                   </span>
                 </button>
               </li>

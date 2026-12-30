@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
+from models.core_models import WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import GameWrestlerDB, WorldDB
 
@@ -22,6 +23,7 @@ def wrestler_api(monkeypatch):
     sessions = sessionmaker(bind=engine)
     with sessions.begin() as db:
         db.add(WorldDB(id="career-world", name="Career World"))
+        db.add(WorldSpectatorDB(world_id="career-world", user_id="career-user"))
         db.add(GameWrestlerDB(id="veteran", world_id="career-world", name="Veteran", experience_years=7))
         db.add(GameWrestlerDB(id="rookie", world_id="career-world", name="Rookie"))
 

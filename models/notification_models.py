@@ -11,30 +11,20 @@ tick, so a slow push service can't hold up the game.
 (push isn't set up on this server) or ``failed``.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import JSON, Column, DateTime, ForeignKey, String, Text, UniqueConstraint
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["NotificationDB", "PushSubscriptionDB", "NotificationPrefsDB", "WrestlerFollowDB",
            "SubjectFollowDB"]
 
 
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
-
-
 class NotificationDB(Base):
     """One alert for one user."""
     __tablename__ = "notifications"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=True, index=True)
     kind = Column(String(30), nullable=False)
@@ -44,7 +34,7 @@ class NotificationDB(Base):
     link = Column(String(300), nullable=True)
     # Stops the same alert going out twice (one per deadline, one per offer).
     dedupe_key = Column(String(200), nullable=True)
-    created_at = Column(DateTime, default=_utc_now, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
     read_at = Column(DateTime, nullable=True)
     push_state = Column(String(10), nullable=True)
 
@@ -57,12 +47,12 @@ class PushSubscriptionDB(Base):
     """One browser that agreed to get push alerts for a user."""
     __tablename__ = "push_subscriptions"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     endpoint = Column(Text, nullable=False, unique=True)
     p256dh = Column(String(200), nullable=False)
     auth = Column(String(100), nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class NotificationPrefsDB(Base):
@@ -71,7 +61,7 @@ class NotificationPrefsDB(Base):
 
     user_id = Column(String, ForeignKey("users.id"), primary_key=True)
     kinds = Column(JSON, nullable=False, default=dict)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class WrestlerFollowDB(Base):
@@ -83,12 +73,12 @@ class WrestlerFollowDB(Base):
     """
     __tablename__ = "wrestler_follows"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     last_state = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         UniqueConstraint("user_id", "wrestler_id", name="uq_wrestler_follow_user_wrestler"),
@@ -103,13 +93,13 @@ class SubjectFollowDB(Base):
     """
     __tablename__ = "subject_follows"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     kind = Column(String(12), nullable=False)  # promotion or title
     subject_id = Column(String, nullable=False)
     last_state = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         UniqueConstraint("user_id", "kind", "subject_id", name="uq_subject_follow_user_subject"),

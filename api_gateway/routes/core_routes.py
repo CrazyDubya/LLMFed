@@ -12,10 +12,9 @@ from typing import List, Literal
 from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
-from sqlalchemy.future import select
 
 from models.entities import (
     Agent, AgentCreateData, AgentUpdateData,
@@ -26,7 +25,7 @@ from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
 from api_gateway.dependencies import (
-    can_read_federation, get_engine_dependency, require_host_if_shared, require_world_write_access,
+    can_read_federation, get_engine_dependency, require_host_if_shared, require_world_read_access, require_world_write_access,
 )
 from api_gateway.show_views import world_show_view
 from core_engine.prompt_builder import PromptBuilder
@@ -587,6 +586,7 @@ def list_world_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     scope_filters = [ShowDB.world_id == world_id]
     if federation_id is not None:
         federation = db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first()
@@ -597,11 +597,13 @@ def list_world_shows(
         scope_filters.append(ShowDB.segments.any(ShowSegmentDB.slot.is_(None)))
 
     query = db.query(ShowDB).filter(*scope_filters)
+    order = (ShowDB.game_date.desc(), ShowDB.id.desc())
     if status == "completed" or (status is None and completed_only):
         query = query.filter(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
         query = query.filter(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
-    shows = query.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit).all()
+        order = (ShowDB.game_date.asc(), ShowDB.id.asc())
+    shows = query.order_by(*order).offset(offset).limit(limit).all()
 
     fed_names = {
         f.id: f.name for f in db.query(GameFederationDB).filter(
@@ -654,6 +656,7 @@ def get_world_ppv_calendar(
     db: Session = Depends(get_db_sync),
 ):
     """List announced PPVs that don't yet have a show."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     world = db.get(WorldDB, world_id)
     if not world:
         raise HTTPException(status_code=404, detail="World not found")

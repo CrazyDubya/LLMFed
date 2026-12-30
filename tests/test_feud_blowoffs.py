@@ -137,6 +137,21 @@ def test_championship_chase_names_the_title_change(db):
     assert sl.planned_blowoff.startswith("Ace won the title from Brute")
 
 
+def test_legacy_title_chase_qualifies_for_blowoff_and_title_copy(db):
+    sl, match, ace, brute = _setup(db, stype="title_chase")
+    title = ChampionshipDB(world_id="w1", federation_id=sl.federation_id, name="World Title",
+                           current_holder_id=ace.id)
+    db.add(title)
+    db.flush()
+    match.is_title_match = True
+    match.championship_id = title.id
+    svc.check_match_storyline_triggers(db, match, "2026-03-01")
+    db.refresh(sl)
+    assert sl.status == "resolved"
+    assert sl.end_date == "2026-03-01"
+    assert sl.planned_blowoff.startswith("Ace won the title from Brute")
+
+
 def test_resolved_storyline_shows_its_ending_in_the_api(db):
     from api_gateway.routes.storyline_routes import _storyline_response
     sl, match, *_ = _setup(db)

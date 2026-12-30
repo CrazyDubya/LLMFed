@@ -5,29 +5,19 @@ no record, no popularity, no relationship. A dream match belongs to the person
 who ran it, like an inbox, so checkpoints and branches don't copy it.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, Integer, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["DreamMatchDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class DreamMatchDB(Base):
     """One exhibition and how it went."""
     __tablename__ = "dream_matches"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     # The world it was run from (where it is listed), and who ran it.
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
@@ -42,4 +32,4 @@ class DreamMatchDB(Base):
     duration_minutes = Column(Integer, nullable=True)
     spots = Column(JSON, nullable=False, default=list)
     bout_order = Column(JSON, nullable=True)  # entries and eliminations, for big matches
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useQuery } from '@tanstack/react-query';
 import { api, type ScenarioProgress } from '../api/client';
+import { formatDollars } from '../utils/currency';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface ScenarioPanelProps {
   worldId: string;
@@ -9,7 +12,7 @@ interface ScenarioPanelProps {
 
 function shown(p: ScenarioProgress): string {
   if (p.current === null) return '';
-  if (p.kind === 'budget') return `$${Math.round(p.current).toLocaleString()} of $${Math.round(p.target).toLocaleString()}`;
+  if (p.kind === 'budget') return `${formatDollars(p.current)} of ${formatDollars(p.target)}`;
   if (p.kind === 'prestige_rank') return `Ranked #${p.current}`;
   if (p.kind === 'fans_multiple') return `${Math.round(p.current).toLocaleString()} fans`;
   return `${Math.round(p.current)} of ${Math.round(p.target)}`;
@@ -17,21 +20,15 @@ function shown(p: ScenarioProgress): string {
 
 /** The world's scenario goal: how close the host's promotion is and how long is left. */
 export default function ScenarioPanel({ worldId, dayKey }: ScenarioPanelProps) {
-  const [progress, setProgress] = useState<ScenarioProgress | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWorldScenario(worldId, controller.signal)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        const found = data && typeof data === 'object' && !Array.isArray(data) ? data.scenario : null;
-        setProgress(found && typeof found === 'object' && found.id ? found : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setProgress(null);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const { data: progress = null } = useQuery({
+    queryKey: ['world-scenario', worldId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const data = await api.getWorldScenario(worldId, signal);
+      const found = data && typeof data === 'object' && !Array.isArray(data) ? data.scenario : null;
+      return found && typeof found === 'object' && found.id ? found : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!progress) return null;
   const pct = Math.round((progress.fraction || 0) * 100);
@@ -40,7 +37,7 @@ export default function ScenarioPanel({ worldId, dayKey }: ScenarioPanelProps) {
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4" aria-labelledby="scenario-title">
       <div className="flex items-center justify-between mb-1">
-        <h3 id="scenario-title" className="text-sm font-bold text-gray-200">{progress.title}</h3>
+        <SectionHeading as="h2" variant="panel" id="scenario-title" className="text-sm font-bold text-gray-200">{progress.title}</SectionHeading>
         <span className={`text-xs font-semibold ${tone}`}>
           {progress.status === 'active' ? `${progress.days_left} days left` : progress.status === 'won' ? 'Won' : 'Lost'}
         </span>
