@@ -19,8 +19,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from game_service import lookups
+from game_service.ticker_query_helpers import get_federation_roster_contracts
 from models.game_models import (
-    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
+    ChampionshipDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
 )
 
 ALIGNMENT_APPEAL = {"face": 1.15, "tweener": 1.0, "heel": 0.9}
@@ -117,18 +118,6 @@ def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = Fa
     return value
 
 
-def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrestlerDB]]:
-    contracts = (db.query(ContractDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-                 .filter(ContractDB.federation_id == federation_id, ContractDB.status == "active",
-                         GameWrestlerDB.is_active.is_(True))
-                 .order_by(GameWrestlerDB.id).all())
-    first: dict[str, ContractDB] = {}
-    for contract in contracts:
-        first.setdefault(contract.wrestler_id, contract)
-    wrestlers = lookups.by_ids(db, GameWrestlerDB, first)
-    return [(contract, wrestlers[wid]) for wid, contract in first.items()]
-
-
 def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
     row = lookups.one(db, MerchSalesDB, federation_id=fed.id, wrestler_id=wrestler_id, month=month)
     if row is None:
@@ -143,7 +132,9 @@ def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: 
     """Split a show's merch money across the roster. Returns the wrestlers' total cut."""
     if not merch_total or merch_total <= 0:
         return 0.0
-    roster = _roster(db, fed.id)
+    roster = get_federation_roster_contracts(
+        db, fed.id, active_only=True, distinct=True, order_by=(GameWrestlerDB.id,),
+    )
     if not roster:
         return 0.0
     worked = set(worked_ids)

@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import _configure_sqlite_connection, get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
-from game_service import character_agent, llm_policy
+from game_service import character_agent, llm_client, llm_policy
 from game_service import rival_service as rivals
 from game_service.world_ticker import WorldTicker
 from models.db_models import Base
@@ -115,7 +115,7 @@ def test_api_talk_releases_db_lock_during_llm_call(two_world_api, monkeypatch):
             return "Slow AI reply for World A."
         return "Fast AI reply for World B."
 
-    monkeypatch.setattr(character_agent, "_llm_call", slow_llm)
+    monkeypatch.setattr(llm_client, "llm_call", slow_llm)
 
     def talk_a():
         return client.post(
@@ -159,7 +159,7 @@ def test_api_rival_talk_releases_db_lock_during_llm_call(two_world_api, monkeypa
             return "Slow rival reply for World A."
         return "Fast rival reply for World B."
 
-    monkeypatch.setattr(character_agent, "_llm_call", slow_llm)
+    monkeypatch.setattr(llm_client, "llm_call", slow_llm)
 
     def talk_a():
         return client.post(
@@ -221,7 +221,7 @@ def test_world_ticker_releases_db_lock_during_character_agency_llm(tmp_path, mon
             return "ACTION: cut_promo\nREASONING: Making a statement."
         return fallback
 
-    monkeypatch.setattr(character_agent, "_llm_call", slow_llm)
+    monkeypatch.setattr(llm_client, "llm_call", slow_llm)
     monkeypatch.setattr(character_agent, "tick_character_agency", deterministic_agency)
 
     def tick_world_a():

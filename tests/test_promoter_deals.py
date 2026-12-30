@@ -681,4 +681,3 @@ def test_joint_supershow_enforces_each_promoters_own_roster(api):
     assert client.post("/game/shows/big/matches", headers=tokens["home"], json={
         "participant_ids": ["ace", "dee"], "match_type": "singles",
     }).status_code == 201
-

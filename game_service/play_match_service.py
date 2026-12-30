@@ -26,7 +26,6 @@ is their tag partner, the two split the beats between them (see
 
 from __future__ import annotations
 
-import random
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -111,11 +110,13 @@ def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
     return unless_none(getattr(s, name, 50), 50)
 
 
-def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
+def _opponents(db: Session, match: MatchDB, wrestler_id: str) -> list[GameWrestlerDB]:
+    competitors = db.query(GameWrestlerDB, MatchParticipantDB).join(
         MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
     ).filter(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(
         MatchParticipantDB.id).all()
+    team = next((p.booked_team for w, p in competitors if w.id == wrestler_id), None)
+    return [w for w, p in competitors if w.id != wrestler_id and (team is None or p.booked_team != team)]
 
 
 def show_of(db: Session, match: MatchDB) -> Optional[ShowDB]:
@@ -135,11 +136,11 @@ def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[
 
 
 def opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
-    sides = {p.wrestler_id: p.booked_team for p in db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")}
-    mine = sides.get(wrestler_id)
-    others = [w for w in _competitors(db, match) if w.id != wrestler_id and (mine is None or sides[w.id] != mine)]
-    return max(others, key=lambda w: (w.popularity or 0, w.id)) if others else None
+    return _lead_opponent(_opponents(db, match, wrestler_id))
+
+
+def _lead_opponent(opponents: list[GameWrestlerDB]) -> Optional[GameWrestlerDB]:
+    return max(opponents, key=lambda w: (w.popularity or 0, w.id), default=None)
 
 
 def played(db: Session, match_id: str, wrestler_id: str) -> Optional[PlayedMatchDB]:
@@ -149,14 +150,6 @@ def played(db: Session, match_id: str, wrestler_id: str) -> Optional[PlayedMatch
 
 def _label(call: dict, w: GameWrestlerDB) -> str:
     return call["label"].replace("{finisher}", w.finisher_name or "your finisher")
-
-
-def _roll(world: WorldDB, show: ShowDB, w: GameWrestlerDB, beat: str) -> float:
-    """The beat's roll, from the world seed and things a replay keeps the same (not row ids)."""
-    seed = rng.world_seed(world)
-    if seed is None:
-        return random.random()
-    return random.Random(rng.derive(seed, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")).random()
 
 
 def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call: dict) -> float:
@@ -173,7 +166,10 @@ def roll_call(db: Session, world: WorldDB, show: ShowDB, w: GameWrestlerDB, opp:
     """Whether a call works, and what it's worth as (edge, crowd). A safe call isn't rolled."""
     if chosen.get("mine", 1) is SAFE:
         return None, chosen["win"]
-    success = _roll(world, show, w, beat) < _clamp(_chance(db, w, opp, chosen) + nudge, 0.05, 0.95)
+    success = (
+        rng.isolated_roll(world, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")
+        < _clamp(_chance(db, w, opp, chosen) + nudge, 0.05, 0.95)
+    )
     return success, chosen["win"] if success else chosen["lose"]
 
 
@@ -192,7 +188,8 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
         return {"match": None}
     match, show = found
     w = db.get(GameWrestlerDB, wrestler_id)
-    opp = opponent(db, match, wrestler_id)
+    opponents = _opponents(db, match, wrestler_id)
+    opp = _lead_opponent(opponents)
     row = played(db, match.id, wrestler_id)
     beats = list(row.beats or []) if row else []
     from game_service import player_team_service as player_teams
@@ -207,7 +204,7 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
     from game_service import shared_call_service
     return {
         "match": {"id": match.id, "show": show.name, "date": show.game_date,
-                  "opponents": [x.name for x in _competitors(db, match) if x.id != wrestler_id],
+                  "opponents": [x.name for x in opponents],
                   "stipulation": match.stipulation},
         "beats": beats,
         "next": None if nxt is None else {

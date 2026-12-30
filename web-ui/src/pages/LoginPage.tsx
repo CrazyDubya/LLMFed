@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router';
 import { Field, inputClass } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 /** Only same-site paths, so a crafted link can't send someone elsewhere after sign-in. */
 function returnPath(state: unknown): string {
@@ -26,6 +28,7 @@ export default function LoginPage() {
   const [resetCode, setResetCode] = useState(() => codeInLink(location.hash));
   const isRegister = mode === 'register';
   const isReset = mode === 'reset';
+  useDocumentTitle(isReset ? 'Reset password' : isRegister ? 'Register' : 'Sign in');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -65,7 +68,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface">
+    <PageShell mainClassName="min-h-screen flex items-center justify-center">
       <div className="w-full max-w-md p-8">
         <div className="text-center mb-8">
           <h1 className="text-4xl font-bold text-amber-400 mb-2">LLMFed</h1>
@@ -176,6 +179,6 @@ export default function LoginPage() {
           </form>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

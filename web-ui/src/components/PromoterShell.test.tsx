@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import PromoterShell from './PromoterShell';
 import type { TabKey } from '../pages/promoterScreens';
@@ -23,7 +23,7 @@ function renderShell(tab: TabKey, badge = 0) {
   return render(
     <MemoryRouter>
       <PromoterShell tab={tab} header={<header>Header</header>} groupBadge={{ roster: badge }}>
-        <main>Screen</main>
+        <div>Screen</div>
       </PromoterShell>
     </MemoryRouter>,
   );
@@ -34,9 +34,10 @@ it('lists every screen under its group in the sidebar on a wide window', () => {
   renderShell('titles');
   const nav = within(screen.getByRole('navigation', { name: 'Promoter screens' }));
   for (const name of ['War Room', 'Roster', 'Free Agents', 'Talent Offers', 'Locker Room', 'Shows', 'Titles',
-    'Tournaments', 'Creative', 'Storylines', 'Factions', 'Relationships', 'News']) {
+    'Tournaments', 'Creative', 'Storylines', 'Factions', 'Relationships', 'News', 'Analytics']) {
     expect(nav.getByRole('link', { name })).toBeTruthy();
   }
+  expect(nav.getByRole('link', { name: 'Analytics' }).getAttribute('href')).toBe('/promoter/analytics');
   expect(nav.getByRole('link', { name: 'Titles' }).getAttribute('aria-current')).toBe('page');
   expect(nav.getByRole('link', { name: 'Tournaments' }).getAttribute('href')).toBe('/tournaments');
   expect(screen.queryByRole('navigation', { name: 'Promoter sections' })).toBeNull();
@@ -69,4 +70,32 @@ it('skips the screen row for a group with one screen', () => {
   renderShell('warroom');
   expect(screen.queryByRole('navigation', { name: 'Home screens' })).toBeNull();
   expect(screen.getByText('Screen')).toBeTruthy();
+});
+
+it('renders SkipLink before the sidebar and a single focusable main landmark on desktop', () => {
+  stubWidth(true);
+  renderShell('warroom');
+  const skip = screen.getByRole('link', { name: 'Skip to main content' });
+  const mains = screen.getAllByRole('main');
+  expect(skip.getAttribute('href')).toBe('#main-content');
+  expect(mains).toHaveLength(1);
+  expect(mains[0].id).toBe('main-content');
+  expect(mains[0].tabIndex).toBe(-1);
+  expect(mains[0].contains(screen.getByRole('banner'))).toBe(false);
+  const aside = screen.getByRole('complementary');
+  expect(skip.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('renders SkipLink before the header and a single focusable main landmark on mobile', () => {
+  stubWidth(false);
+  renderShell('freeagents');
+  const skip = screen.getByRole('link', { name: 'Skip to main content' });
+  const mains = screen.getAllByRole('main');
+  const banner = screen.getByRole('banner');
+  expect(skip.getAttribute('href')).toBe('#main-content');
+  expect(mains).toHaveLength(1);
+  expect(mains[0].id).toBe('main-content');
+  expect(mains[0].tabIndex).toBe(-1);
+  expect(mains[0].contains(banner)).toBe(false);
+  expect(skip.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

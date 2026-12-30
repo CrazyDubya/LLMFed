@@ -201,8 +201,11 @@ def test_the_story_is_saved_with_the_match(db, monkeypatch):
 
 def test_the_play_by_play_carries_the_story(db, monkeypatch):
     from api_gateway.routes.booking_routes import api_get_play_by_play
+    from api_gateway.security import TokenData
+    from models.core_models import WorldSpectatorDB
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
     world = create_world(db, "Story replay", world_config={"intergender": True})
+    db.add(WorldSpectatorDB(world_id=world.id, user_id="viewer"))
     fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
     show = create_show(db, world.id, fed.id, "Replay show")
     a, b = db.query(GameWrestlerDB).join(
@@ -219,6 +222,6 @@ def test_the_play_by_play_carries_the_story(db, monkeypatch):
     random.seed(5)
     simulate_match_from_db(db, match)
     db.commit()
-    data = api_get_play_by_play(match.id, current_user=None, db=db)
+    data = api_get_play_by_play(match.id, current_user=TokenData(user_id="viewer"), db=db)
     assert data["story"] == match.notes["story"]
     assert data["spots"][0]["phase"] == "shine"

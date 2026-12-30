@@ -23,6 +23,7 @@ export default function ProvenanceBadge({
   templateLabel = 'Template',
   className,
 }: ProvenanceBadgeProps) {
+  const isPlayer = source?.toLowerCase() === 'player';
   const isAi = source !== undefined && source !== null
     ? source.toLowerCase() === 'llm'
     : Boolean(byAi);
@@ -30,7 +31,7 @@ export default function ProvenanceBadge({
   return (
     <span
       data-testid="provenance-badge"
-      data-provenance={isAi ? 'ai' : 'template'}
+      data-provenance={isPlayer ? 'player' : isAi ? 'ai' : 'template'}
       className={cx(
         'inline-block shrink-0 border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider leading-tight',
         isAi
@@ -39,7 +40,7 @@ export default function ProvenanceBadge({
         className,
       )}
     >
-      {isAi ? aiLabel : templateLabel}
+      {isPlayer ? 'Player edited' : isAi ? aiLabel : templateLabel}
     </span>
   );
 }

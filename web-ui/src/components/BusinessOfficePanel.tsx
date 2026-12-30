@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type BusinessOffice, type BusinessSponsor, type MedicalLevel, type ProductionLevel, type TicketLevel,
 } from '../api/client';
 import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from './ui';
 
 interface BusinessOfficePanelProps {
   federationId: string;
@@ -30,20 +34,21 @@ const LINE_LABELS: Record<string, string> = {
 
 /** Ticket prices, production, the TV deal and sponsors: the money levers a promoter can pull. */
 export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOfficePanelProps) {
-  const [office, setOffice] = useState<BusinessOffice | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState('');
   const [network, setNetwork] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getBusinessOffice(federationId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) { setOffice(data); setLoadError(''); } })
-      .catch(e => { if (!controller.signal.aborted) setLoadError(getErrorMessage(e)); });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const queryKey = ['business-office', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.getBusinessOffice(federationId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const office = query.data ?? null;
+  const loadError = query.isError ? getErrorMessage(query.error) : '';
 
   if (loadError) return <p role="alert" className="text-sm text-red-400">{loadError}</p>;
   if (!office) return <p className="text-sm text-gray-500">Opening the books…</p>;
@@ -53,7 +58,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
     setBusy(true);
     setError('');
     try {
-      setOffice(await fn());
+      queryClient.setQueryData(queryKey, await fn());
       setAsk('');
     } catch (e) {
       setError(getErrorMessage(e));
@@ -149,7 +154,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="tv-heading">
-        <h3 id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</h3>
+        <SectionHeading as="h2" variant="panel" id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</SectionHeading>
         {deal ? (
           <p className="text-xs text-gray-300" data-testid="tv-contract">
             {deal.network} pays {formatDollars(deal.weekly_fee)} a week for {deal.days_left} more days. Weekly shows need a
@@ -226,9 +231,9 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="sponsors-heading">
-        <h3 id="sponsors-heading" className="text-sm font-semibold text-amber-300">
+        <SectionHeading as="h2" variant="panel" id="sponsors-heading" className="text-sm font-semibold text-amber-300">
           Sponsors ({signedSponsors.length} of {office.max_sponsors})
-        </h3>
+        </SectionHeading>
         {offers.length === 0 && signedSponsors.length === 0 && gone.length === 0 && (
           <p className="text-xs text-gray-500">No offers yet. Sponsors come calling on Sundays.</p>
         )}
@@ -258,23 +263,35 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="books-heading">
-        <h3 id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</h3>
+        <SectionHeading as="h2" variant="panel" id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</SectionHeading>
         {office.last_week ? (
           <>
-            <table className="w-full text-xs text-gray-300">
-              <tbody>
+            <DataTable aria-labelledby="books-heading" className="text-xs text-gray-300">
+              <TableHead className="sr-only">
+                <tr>
+                  <ColHeader>Line item</ColHeader>
+                  <ColHeader align="right">Amount</ColHeader>
+                </tr>
+              </TableHead>
+              <TableBody>
                 {Object.entries(office.last_week.income).map(([k, v]) => (
-                  <tr key={`in-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-green-400">{formatDollars(v)}</td></tr>
+                  <tr key={`in-${k}`}>
+                    <RowHeader>{LINE_LABELS[k] ?? k}</RowHeader>
+                    <TableCell align="right" className="text-green-400">{formatDollars(v)}</TableCell>
+                  </tr>
                 ))}
                 {Object.entries(office.last_week.costs).filter(([, v]) => v !== 0).map(([k, v]) => (
-                  <tr key={`out-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-red-400">{formatDollars(-v)}</td></tr>
+                  <tr key={`out-${k}`}>
+                    <RowHeader>{LINE_LABELS[k] ?? k}</RowHeader>
+                    <TableCell align="right" className="text-red-400">{formatDollars(-v)}</TableCell>
+                  </tr>
                 ))}
                 <tr className="border-t border-gray-700 font-semibold">
-                  <td>Net for the week to {office.last_week.date}</td>
-                  <td className={`text-right ${office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}`}>{formatDollars(office.last_week.net)}</td>
+                  <RowHeader className="font-semibold">Net for the week to {office.last_week.date}</RowHeader>
+                  <TableCell align="right" className={office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}>{formatDollars(office.last_week.net)}</TableCell>
                 </tr>
-              </tbody>
-            </table>
+              </TableBody>
+            </DataTable>
             {office.last_week.notes.length > 0 && (
               <ul className="text-xs text-gray-400 list-disc pl-4">
                 {office.last_week.notes.map((n, i) => <li key={i}>{n}</li>)}

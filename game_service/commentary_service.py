@@ -36,11 +36,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import aliased
 
 from game_service import divisions
+from game_service.ticker_query_helpers import get_match_competitor_wrestlers
 from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
     GameFederationDB,
-    GameWrestlerDB,
     MatchDB,
     MatchParticipantDB,
     ShowDB,
@@ -70,6 +70,7 @@ LAST_NAMES = (
 PBP_STYLES = ("measured", "excitable", "old-school")
 COLOR_STYLES = ("analytical", "bombastic", "dry")
 LEANS = ("heel", "face")
+MAX_ANNOUNCER_NAME_CHARS = 60
 
 _in_flight_guard = threading.Lock()
 _in_flight: Dict[str, threading.Event] = {}
@@ -109,6 +110,35 @@ def team_for_federation(fed: GameFederationDB) -> Dict[str, Dict[str, str]]:
     if not _valid_team(fed.commentary_team):
         fed.commentary_team = make_team(fed.id)
     return fed.commentary_team
+
+
+def update_team(
+    fed: GameFederationDB,
+    pbp_name: str,
+    pbp_style: str,
+    color_name: str,
+    color_style: str,
+    color_lean: str,
+) -> Dict[str, Dict[str, str]]:
+    """Validate and save a federation's custom commentary booth."""
+    pbp_clean = " ".join((pbp_name or "").split())
+    color_clean = " ".join((color_name or "").split())
+    if not pbp_clean or len(pbp_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Play-by-play announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if not color_clean or len(color_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Color announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if pbp_style not in PBP_STYLES:
+        raise ValueError(f"Play-by-play style must be one of {', '.join(PBP_STYLES)}")
+    if color_style not in COLOR_STYLES:
+        raise ValueError(f"Color style must be one of {', '.join(COLOR_STYLES)}")
+    if color_lean not in LEANS:
+        raise ValueError(f"Color lean must be one of {', '.join(LEANS)}")
+    team = {
+        "pbp": {"name": pbp_clean, "style": pbp_style},
+        "color": {"name": color_clean, "style": color_style, "lean": color_lean},
+    }
+    fed.commentary_team = team
+    return team
 
 
 def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFederationDB]]:
@@ -155,15 +185,6 @@ class _Context:
         return others[0] if self.winner_id and others else None
 
 
-def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
     involved: Dict[str, set] = {a: set(), b: set()}
     for storyline_id, wrestler_id in db.query(
@@ -195,7 +216,7 @@ def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
 
 
 def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context:
-    wrestlers = _competitors(db, match)
+    wrestlers = get_match_competitor_wrestlers(db, match.id)
     ctx = _Context(
         names={w.id: w.name for w in wrestlers},
         alignments={w.id: (w.alignment or "face") for w in wrestlers},
@@ -623,7 +644,7 @@ def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
             if stored:
                 db.expire(match, ["commentary"])
                 return match.commentary
-            # Run build_commentary (and character_agent._llm_call) with no lock held.
+            # Run build_commentary (and llm_client.llm_call) with no lock held.
             data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
             if commit:
                 # Preserve newly staged records (e.g. llm_tape entries from build_commentary)

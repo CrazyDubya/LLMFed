@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { SectionHeading } from './ui';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type ImportReport, type NewWrestlerRequest, type RosterFile, type WorkshopTitle, type WorkshopView,
   type WorkshopWrestler,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface WorkshopPanelProps {
   federationId: string;
@@ -60,7 +63,7 @@ function CreateForm({ view, onCreate, busy }: {
   const full = rules.creates_left <= 0;
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby="create-heading">
-      <h3 id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</h3>
+      <SectionHeading as="h2" variant="panel" id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</SectionHeading>
       <p className="text-xs text-gray-400">
         They join your roster on a one-year starter deal. You can create {rules.creates_left} more this week.
       </p>
@@ -293,35 +296,43 @@ function reportLine(report: ImportReport): string {
 
 /** Create and edit wrestlers and titles, and move the roster between worlds as a JSON file. */
 export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelProps) {
-  const [view, setView] = useState<WorkshopView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDivision, setNewDivision] = useState('open');
   const [newIsTagTeam, setNewIsTagTeam] = useState(false);
 
-  const load = useCallback((signal?: AbortSignal) => {
-    api.getWorkshop(federationId, signal)
-      .then(data => { if (!signal?.aborted && isView(data)) setView(data); })
-      .catch(e => { if (!signal?.aborted) setError(getErrorMessage(e)); });
-  }, [federationId]);
+  const queryKey = ['workshop', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getWorkshop(federationId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [load, dayKey]);
+  const view = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
+
+  const setView = (next: WorkshopView | ((prev: WorkshopView | null) => WorkshopView | null)) => {
+    queryClient.setQueryData<WorkshopView | null>(queryKey, prev => {
+      const current = prev ?? null;
+      return typeof next === 'function' ? next(current) : next;
+    });
+  };
 
   const run = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
-    setError('');
+    setActionError('');
     setNotice('');
     try {
       await fn();
       return true;
     } catch (e) {
-      setError(getErrorMessage(e));
+      setActionError(getErrorMessage(e));
       return false;
     } finally {
       setBusy(false);
@@ -346,7 +357,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       await api.createTitle(federationId, { name: newTitle, division: newDivision, is_tag_team: newIsTagTeam });
       setNewTitle('');
       setNewIsTagTeam(false);
-      load();
+      await query.refetch();
     });
   };
 
@@ -407,14 +418,14 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="edit-heading">
-        <h3 id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</h3>
+        <SectionHeading as="h2" variant="panel" id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</SectionHeading>
         <ul className="space-y-2">
           {view.wrestlers.map(w => <WrestlerRow key={w.id} wrestler={w} view={view} busy={busy} onSave={saveWrestler} />)}
         </ul>
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="titles-heading">
-        <h3 id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</h3>
+        <SectionHeading as="h2" variant="panel" id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</SectionHeading>
         <ul className="space-y-2">
           {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onVacate={vacate} onRetire={retire} />)}
         </ul>
@@ -443,7 +454,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="file-heading">
-        <h3 id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</h3>
+        <SectionHeading as="h2" variant="panel" id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</SectionHeading>
         <p className="text-xs text-gray-400">
           Save your roster and titles as a file, or add one from another world. Imported wrestlers start fresh, and stats over the budget are scaled down.
         </p>

@@ -1738,6 +1738,7 @@ def test_patch_promo_and_angle_segments_in_place_with_surprise_privacy(booking_c
         viewer = UserDB(username="fan", email="fan@example.test", password_hash="unused", role="viewer")
         db.add(viewer)
         db.flush()
+        db.add(WorldSpectatorDB(world_id=b.world_id, user_id=viewer.id))
         viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id})}"}
 
     base = f"/game/shows/{b.show_id}"
@@ -1819,6 +1820,7 @@ def test_patch_segment_enforces_ownership_and_joint_show_half_card(booking_clien
         db.add_all([guest_fed, guest_user, outsider_user])
         db.flush()
         db.add(PlayerDB(user_id=guest_user.id, world_id=b.world_id, player_type="promoter", federation_id=guest_fed.id))
+        db.query(ContractDB).filter(ContractDB.wrestler_id.in_(b.roster_ids[2:4])).update({"federation_id": guest_fed.id})
         db.add(PromoterDealDB(
             world_id=b.world_id, proposer_federation_id=b.federation_id, partner_federation_id=guest_fed.id,
             kind="supershow", status="active", show_id=b.show_id,
@@ -1902,6 +1904,7 @@ def test_get_match_redacts_planned_outcome_until_completed(booking_client):
         rival = UserDB(username="rival", email="rival@example.test", password_hash="unused")
         db.add(rival)
         db.flush()
+        db.add(WorldSpectatorDB(world_id=b.world_id, user_id=rival.id))
         rival_headers = {"Authorization": f"Bearer {create_access_token({'sub': rival.id})}"}
 
     booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={
@@ -1974,3 +1977,50 @@ def test_get_match_redacts_planned_outcome_until_completed(booking_client):
         assert result["winner_id"] in {planned_winner_id, opponent_id}
         assert result["finish_type"] is not None
         assert result["finish_description"]
+
+
+@pytest.mark.parametrize("kind", ["career", "loser_leaves_town"])
+def test_patch_protects_players_from_retained_stakes(booking_client, kind):
+    b = booking_client
+    base = f"/game/shows/{b.show_id}"
+    with b.sessions.begin() as db:
+        user = UserDB(username="player", email="player@example.test", password_hash="unused")
+        db.add(user)
+        db.flush()
+        db.add(PlayerDB(user_id=user.id, world_id=b.world_id, player_type="wrestler", wrestler_id=b.bench_id))
+    booked = b.client.post(f"{base}/matches", json={"participant_ids": b.wrestler_ids, "stakes": kind})
+    assert booked.status_code == 201, booked.text
+    seg = booked.json()["id"]
+    response = b.client.patch(f"{base}/segments/{seg}", json={"participant_ids": [b.wrestler_ids[0], b.bench_id]})
+    assert response.status_code == 400 and "player's wrestler" in response.text, response.text
+    with b.sessions() as db:
+        match = db.get(ShowSegmentDB, seg).match
+        assert {p.wrestler_id for p in match.participants} == set(b.wrestler_ids)
+        assert match.notes["stakes"]["kind"] == kind
+
+
+def test_patch_preserves_group_cast_and_enforces_roster(booking_client):
+    b = booking_client
+    base = f"/game/shows/{b.show_id}"
+    lead, target, partner, rival, unsigned = b.roster_ids
+    with b.sessions.begin() as db:
+        db.query(ContractDB).filter_by(wrestler_id=unsigned).delete()
+    angle = b.client.post(f"{base}/angles", json={
+        "kind": "attack", "wrestler_id": lead, "target_wrestler_id": target,
+        "partners": [partner], "against": [rival], "description": "Four-way brawl",
+    })
+    assert angle.status_code == 201, angle.text
+    seg = angle.json()["id"]
+    patched = b.client.patch(f"{base}/segments/{seg}", json={"planned_duration_minutes": 8})
+    assert patched.status_code == 200, patched.text
+    with b.sessions() as db:
+        saved = db.get(ShowSegmentDB, seg)
+        assert saved.angle["partners"] == [partner] and saved.angle["against"] == [rival]
+        assert saved.description == "Four-way brawl"
+    promo = b.client.post(f"{base}/promos", params={"wrestler_id": lead})
+    match = b.client.post(f"{base}/matches", json={"participant_ids": [lead, target]})
+    for original, update in [(angle, {"against": [unsigned]}), (promo, {"wrestler_id": unsigned}),
+                             (match, {"participant_ids": [lead, unsigned]})]:
+        assert original.status_code == 201, original.text
+        response = b.client.patch(f"{base}/segments/{original.json()['id']}", json=update)
+        assert response.status_code == 400 and "active contract" in response.text, response.text

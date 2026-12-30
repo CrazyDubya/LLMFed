@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type FirstMonthView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isFirstMonthView, screenTab } from '../utils/firstMonth';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { TAB_LABELS, type TabKey } from '../pages/promoterScreens';
+import { SectionHeading } from './ui';
 
 interface FirstMonthPanelProps {
   worldId: string;
@@ -16,17 +19,19 @@ const button = 'inline-flex items-center justify-center min-h-6 min-w-6 pointer-
 
 /** A new promoter's first month: a coach line, five goals, and nudges as parts of the game start to matter. */
 export default function FirstMonthPanel({ worldId, dayKey, onOpen }: FirstMonthPanelProps) {
-  const [view, setView] = useState<FirstMonthView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFirstMonth(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isFirstMonthView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['first-month', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getFirstMonth(worldId, signal);
+      return isFirstMonthView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view || view.status !== 'active') return null;
 
@@ -35,7 +40,7 @@ export default function FirstMonthPanel({ worldId, dayKey, onOpen }: FirstMonthP
     setError('');
     try {
       const data = await api.dismissFirstMonth(worldId);
-      setView(isFirstMonthView(data) ? data : null);
+      queryClient.setQueryData<FirstMonthView | null>(queryKey, isFirstMonthView(data) ? data : null);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {
@@ -52,7 +57,7 @@ export default function FirstMonthPanel({ worldId, dayKey, onOpen }: FirstMonthP
     <section className="bg-panel rounded-lg p-4 border border-amber-700/50 space-y-3" aria-labelledby="first-month-heading">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 id="first-month-heading" className="text-sm font-semibold text-amber-300">Your first month</h3>
+          <SectionHeading as="h2" variant="panel" id="first-month-heading" className="text-sm font-semibold text-amber-300">Your first month</SectionHeading>
           <p className="text-xs text-gray-500">Day {view.day} of {view.days} · {done} of {goals.length} goals done</p>
         </div>
         <button type="button" className={button} disabled={busy} onClick={dismiss}>Hide this</button>

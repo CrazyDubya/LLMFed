@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
   api,
   type FederationFinances,
@@ -8,10 +9,14 @@ import {
 } from '../api/client';
 import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
+import { Dialog } from './ui';
+import { Button } from './ui';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from './ui';
 
 interface TimelineCompareDrawerProps {
   worldId: string;
   onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const record = (r: TimelineRecord) => `${r.wins}-${r.losses}${r.draws ? `-${r.draws}` : ''}`;
@@ -21,10 +26,10 @@ function finances(f: FederationFinances | null) {
   return `${formatDollars(f.budget)} · momentum ${Math.round(f.momentum)} · ${f.market_share.toFixed(1)}% share`;
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, headingId, children }: { title: string; headingId?: string; children: React.ReactNode }) {
   return (
     <section className="space-y-1.5">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h4>
+      <h4 id={headingId} className="text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h4>
       {children}
     </section>
   );
@@ -46,6 +51,7 @@ function SideBySide({ a, b, labels }: { a: React.ReactNode; b: React.ReactNode; 
 }
 
 export function ComparisonView({ result }: { result: TimelineComparison }) {
+  const recordsHeadingId = useId();
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
   const labels: [string, string] = [result.world_a.name, result.world_b.name];
   const first = result.first_divergence;
@@ -145,25 +151,25 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
       </Section>
 
       {result.records.length > 0 && (
-        <Section title="Records that differ since the split">
-          <table className="w-full text-sm">
-            <thead>
+        <Section title="Records that differ since the split" headingId={recordsHeadingId}>
+          <DataTable aria-labelledby={recordsHeadingId} className="text-sm">
+            <TableHead>
               <tr className="text-xs text-gray-500 text-left">
-                <th className="font-normal">Wrestler</th>
-                <th className="font-normal text-amber-300 truncate">{labels[0]}</th>
-                <th className="font-normal text-sky-300 truncate">{labels[1]}</th>
+                <ColHeader className="font-normal">Wrestler</ColHeader>
+                <ColHeader className="font-normal text-amber-300 truncate">{labels[0]}</ColHeader>
+                <ColHeader className="font-normal text-sky-300 truncate">{labels[1]}</ColHeader>
               </tr>
-            </thead>
-            <tbody>
+            </TableHead>
+            <TableBody>
               {result.records.map(r => (
                 <tr key={r.name} className="text-gray-300">
-                  <td className="truncate pr-2">{r.name}</td>
-                  <td>{record(r.a)}</td>
-                  <td>{record(r.b)}</td>
+                  <RowHeader className="truncate pr-2">{r.name}</RowHeader>
+                  <TableCell>{record(r.a)}</TableCell>
+                  <TableCell>{record(r.b)}</TableCell>
                 </tr>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </DataTable>
         </Section>
       )}
 
@@ -216,7 +222,7 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
   );
 }
 
-export default function TimelineCompareDrawer({ worldId, onClose }: TimelineCompareDrawerProps) {
+export default function TimelineCompareDrawer({ worldId, onClose, returnFocusRef }: TimelineCompareDrawerProps) {
   const [timelines, setTimelines] = useState<RelatedTimeline[] | null>(null);
   const [otherId, setOtherId] = useState('');
   const [result, setResult] = useState<TimelineComparison | null>(null);
@@ -224,15 +230,6 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
   const [error, setError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const compareController = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    headingRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -281,21 +278,26 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         onClick={onClose}
         className="absolute inset-0 bg-black/50 cursor-default"
       />
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
+        open
+        onClose={onClose}
+        modal
+        initialFocusRef={headingRef}
+        returnFocusRef={returnFocusRef}
         aria-labelledby="timeline-compare-title"
         className="relative w-full max-w-lg h-full overflow-y-auto bg-inset border-l border-gray-800 p-4 space-y-4"
       >
         <div className="flex items-center justify-between">
-          <h3
+          <SectionHeading
+            as="h2"
+            variant="panel"
             id="timeline-compare-title"
             ref={headingRef}
             tabIndex={-1}
             className="text-sm font-semibold text-gray-200 focus:outline-none"
           >
             Compare timelines
-          </h3>
+          </SectionHeading>
           <button type="button" onClick={onClose} className="text-xs text-gray-400 hover:text-gray-200">
             Close
           </button>
@@ -339,14 +341,14 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
                 )}
               </select>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               onClick={handleCompare}
               disabled={!otherId || comparing}
-              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-medium rounded transition"
             >
               {comparing ? 'Comparing...' : 'Compare'}
-            </button>
+            </Button>
           </div>
         )}
 
@@ -357,7 +359,7 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         )}
 
         {result && <ComparisonView result={result} />}
-      </div>
+      </Dialog>
     </div>
   );
 }

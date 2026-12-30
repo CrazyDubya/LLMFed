@@ -3,10 +3,12 @@
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway import websocket_hub
 from api_gateway.security import TokenData, get_current_user
 from game_service import notification_service
 
@@ -70,14 +72,23 @@ def get_notifications(
     return InboxResponse(**notification_service.inbox(db, current_user.user_id))
 
 
+def _mark_read_sync(db: Session, user_id: str, ids: Optional[List[str]]) -> int:
+    marked = notification_service.mark_read(db, user_id, ids)
+    db.commit()
+    return marked
+
+
 @router.post("/notifications/read", response_model=MarkReadResponse)
-def read_notifications(
+async def read_notifications(
     request: MarkReadRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> MarkReadResponse:
-    marked = notification_service.mark_read(db, current_user.user_id, request.ids)
-    db.commit()
+    marked = await run_in_threadpool(_mark_read_sync, db, current_user.user_id, request.ids)
+    if marked > 0:
+        await websocket_hub.publish_user_event(
+            current_user.user_id, "notifications_read", {"ids": request.ids, "marked": marked},
+        )
     return MarkReadResponse(marked=marked)
 
 

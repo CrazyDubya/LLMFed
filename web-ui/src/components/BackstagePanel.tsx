@@ -1,7 +1,9 @@
-import { useEffect, useId, useState } from 'react';
-import { api, type BackstageTalk, type FederationTalks, type TalkApproach } from '../api/client';
+import { useId, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api, type BackstageTalk, type TalkApproach } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import ProvenanceBadge from './ProvenanceBadge';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
 
 export const APPROACH_LABELS: Record<TalkApproach, string> = {
@@ -32,8 +34,7 @@ function promiseText(talk: BackstageTalk): string {
  * rules; the answer is the wrestler's voice. Reloads when `dayKey` changes.
  */
 export default function BackstagePanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
-  const [data, setData] = useState<FederationTalks | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [wrestlerId, setWrestlerId] = useState('');
   const [approach, setApproach] = useState<TalkApproach>('praise');
@@ -41,22 +42,17 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
   const [words, setWords] = useState('');
   const id = useId();
 
-  const [version, setVersion] = useState(0);
+  const query = useQuery({
+    queryKey: ['federation-talks', federationId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const res = await api.getFederationTalks(federationId, signal);
+      return res && !Array.isArray(res) && Array.isArray(res.roster) ? res : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFederationTalks(federationId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setData(res);
-          setError('');
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [federationId, dayKey, version]);
+  const data = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   const roster = data?.roster ?? [];
   const recent = data?.talks ?? [];
@@ -75,9 +71,10 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
         ...(approach === 'promise_title_shot' && titleId ? { championship_id: titleId } : {}),
       });
       setWords('');
-      setVersion(v => v + 1);
+      setActionError('');
+      await query.refetch();
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -85,7 +82,7 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
 
   return (
     <section aria-label="Backstage talks" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Backstage talks</h2>
+      <h2 className="heading-display font-semibold text-white">Backstage talks</h2>
       <p className="mt-1 text-xs text-gray-500">
         One talk per wrestler a week. Keep your promises: a broken one costs morale and they remember it.
       </p>

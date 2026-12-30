@@ -1,6 +1,7 @@
+import { SectionHeading } from '../components/ui';
 import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { api, type CareerHubResponse, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
@@ -30,8 +31,12 @@ import HistoryPanel from '../components/HistoryPanel';
 import FantasyPanel from '../components/FantasyPanel';
 import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
-import { Boundary, Tabs, tabPanelProps } from '../components/ui';
+import { Button, StatusBanner, Boundary, PageShell, Tabs, cx, inputClass, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
+import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+
 
 type WrestlerTab = 'stats' | 'train' | 'career' | 'world';
 const WRESTLER_TABS: ReadonlyArray<{ key: WrestlerTab; label: string }> = [
@@ -52,6 +57,8 @@ export default function WrestlerDashboard() {
   const navigate = useNavigate();
 
   const [wrestler, setWrestler] = useState<any>(null);
+  const wrestlerName = wrestler?.name?.trim();
+  useDocumentTitle(wrestlerName || 'Wrestler Dashboard', wrestlerName ? 'Wrestler' : null);
   const [career, setCareer] = useState<any>(null);
   const [careerHub, setCareerHub] = useState<CareerHubResponse | null>(null);
   const [careerGoals, setCareerGoals] = useState<CareerGoals | null>(null);
@@ -67,6 +74,7 @@ export default function WrestlerDashboard() {
   const [tab, setTab] = useState<WrestlerTab>('stats');
   const [trainingStat, setTrainingStat] = useState('stamina');
   const [trainingPending, setTrainingPending] = useState(false);
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   // In a shared world only the host (or a ready check) moves the day on.
   const [canAdvance, setCanAdvance] = useState(true);
   const trainingInFlight = useRef(false);
@@ -113,7 +121,7 @@ export default function WrestlerDashboard() {
 
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } =
     useWrestlerRefresh(worldId, wrestlerId, loadData, setError);
-  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+  const { connected: wsConnected, eventStore } = useWorldSocket(worldId, {
     onTick: (event: WorldEvent) => {
       if (event.world_id && event.world_id !== worldId) return;
       onTick(event);
@@ -149,10 +157,12 @@ export default function WrestlerDashboard() {
     }
   };
 
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
+
   const today = worldData?.current_game_date ?? (openedOn?.worldId === worldId ? openedOn.date : undefined);
   // Panels that follow the date wait for the first read of the world, whatever it says, so they load once.
   const wait = worldData === null && openedOn?.worldId !== worldId;
-
   const exitGame = () => { clearGame(); navigate('/setup'); };
 
   const statBar = (label: string, value: number, color = 'amber') => (
@@ -166,41 +176,59 @@ export default function WrestlerDashboard() {
   );
 
   if (!worldId || !wrestlerId) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
 
   const goals = careerGoals?.wrestlerId === wrestlerId ? careerGoals.goals : undefined;
 
-  return (
-    <div className="min-h-screen bg-surface">
-      {/* Header */}
-      <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
-            <p className="text-sm text-gray-400">
-              Wrestler Mode | {worldData?.current_game_date || '...'} |
-              Popularity: {wrestler?.popularity || 0} |
-              {wrestler?.alignment && <span className={wrestler.alignment === 'face' ? ' text-blue-400' : wrestler.alignment === 'heel' ? ' text-red-400' : ' text-gray-400'}> {wrestler.alignment.toUpperCase()}</span>}
-              <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
-                {wsConnected ? 'LIVE' : 'OFFLINE'}
-              </span>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 whitespace-nowrap sm:gap-4">
-            <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
-              Condition: {wrestler?.condition || 0}%
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
+      <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
+          <p className="text-sm text-gray-400">
+            Wrestler Mode | {worldData?.current_game_date || '...'} |
+            Popularity: {wrestler?.popularity || 0} |
+            {wrestler?.alignment && <span className={wrestler.alignment === 'face' ? ' text-blue-400' : wrestler.alignment === 'heel' ? ' text-red-400' : ' text-gray-400'}> {wrestler.alignment.toUpperCase()}</span>}
+            <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
+              {wsConnected ? 'LIVE' : 'OFFLINE'}
             </span>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/wrestlers/${encodeURIComponent(wrestlerId)}`}
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 rounded text-sm transition-colors"
+            >
+              Profile
+            </Link>
+            <Link
+              to="/records"
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-amber-300 rounded text-sm transition-colors"
+            >
+              Record Book
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDreaming(true)}
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 rounded text-sm transition-colors"
+            >
+              Dream Match
+            </button>
             {canAdvance && (
               <>
-                <button
+                <Button
+                  variant="primary"
                   onClick={() => advanceManually(1)}
                   disabled={dayActionPending}
-                  className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
                 >
                   {advancing ? 'Advancing...' : 'Next Day'}
-                </button>
+                </Button>
                 <button
                   onClick={() => advanceManually(7)}
                   disabled={dayActionPending}
@@ -211,16 +239,30 @@ export default function WrestlerDashboard() {
               </>
             )}
             <NotificationBell />
+            <button
+              type="button"
+              onClick={() => setVoiceDrawerOpen(true)}
+              className="px-3 py-1.5 bg-surface border border-gray-700 hover:border-amber-500 text-gray-200 rounded text-xs font-semibold uppercase tracking-wide transition-colors"
+            >
+              Edit Voice &amp; Backstory
+            </button>
             <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
-          </div>
+          <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+            Condition: {wrestler?.condition || 0}%
+          </span>
         </div>
-      </header>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       {error && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
-          </div>
+          <StatusBanner tone="error" onDismiss={() => setError('')}>
+            {error}
+          </StatusBanner>
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
@@ -236,12 +278,12 @@ export default function WrestlerDashboard() {
           onChange={setTab}
         />
 
-        <div {...tabPanelProps(tab, 'wrestler')} className="focus:outline-none">
+        <div {...tabPanelProps(tab, 'wrestler')}>
         {/* Stats Tab */}
         {tab === 'stats' && stats && (
           <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
             <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
-              <h3 className="text-white font-medium mb-4">In-Ring Abilities</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">In-Ring Abilities</SectionHeading>
               {statBar('Power', stats.power)}
               {statBar('Speed', stats.speed)}
               {statBar('Technical', stats.technical)}
@@ -252,14 +294,14 @@ export default function WrestlerDashboard() {
               {statBar('Toughness', stats.toughness)}
             </div>
             <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
-              <h3 className="text-white font-medium mb-4">Character & Presence</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">Character & Presence</SectionHeading>
               {statBar('Charisma', stats.charisma)}
               {statBar('Mic Skill', stats.mic_skill)}
               {statBar('Psychology', stats.psychology)}
               {statBar('Selling', stats.selling)}
 
               <div className="mt-6 pt-4 border-t border-gray-800">
-                <h3 className="text-white font-medium mb-2">Character Info</h3>
+                <SectionHeading as="h3" variant="panel" className="text-white font-medium mb-2">Character Info</SectionHeading>
                 <div className="space-y-2 text-sm">
                   <p className="text-gray-400">Gimmick: <span className="text-gray-300">{wrestler?.gimmick}</span></p>
                   <p className="text-gray-400">Finisher: <span className="text-gray-300">{wrestler?.finisher_name}</span></p>
@@ -272,7 +314,7 @@ export default function WrestlerDashboard() {
               {/* Faction & Manager Info */}
               {(stableInfo?.in_stable || managerInfo?.has_manager) && (
                 <div className="mt-6 pt-4 border-t border-gray-800">
-                  <h3 className="text-white font-medium mb-2">Alliances</h3>
+                  <SectionHeading as="h3" variant="panel" className="text-white font-medium mb-2">Alliances</SectionHeading>
                   <div className="space-y-3">
                     {stableInfo?.in_stable && (
                       <div className="bg-purple-900/20 border border-purple-800/30 rounded p-3">
@@ -309,7 +351,7 @@ export default function WrestlerDashboard() {
         {/* Training Tab */}
         {tab === 'train' && (
           <div className="bg-panel rounded-lg border border-gray-800 p-6 max-w-lg">
-            <h3 className="text-white font-medium mb-4">Training Session</h3>
+            <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">Training Session</SectionHeading>
             <p className="text-gray-400 text-sm mb-4">
               Choose a stat to train. Training improves the stat but costs condition.
               Higher stats are harder to improve.
@@ -318,7 +360,7 @@ export default function WrestlerDashboard() {
               aria-label="Stat to train"
               value={trainingStat}
               onChange={e => setTrainingStat(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none mb-4"
+              className={cx(inputClass, 'py-3 mb-4')}
             >
               <optgroup label="In-Ring">
                 <option value="power">Power</option>
@@ -337,13 +379,14 @@ export default function WrestlerDashboard() {
                 <option value="selling">Selling</option>
               </optgroup>
             </select>
-            <button
+            <Button
+              variant="primary"
+              size="lg"
               onClick={trainStat}
               disabled={dayActionPending || (wrestler?.condition || 0) < 10}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors"
             >
               {wrestler?.condition < 10 ? 'Too Tired to Train' : 'Train!'}
-            </button>
+            </Button>
             {stats && (
               <p className="text-gray-500 text-xs mt-2">
                 Current {trainingStat}: {stats[trainingStat] ?? '?'} | Condition: {wrestler?.condition}%
@@ -415,7 +458,7 @@ export default function WrestlerDashboard() {
         {tab === 'world' && (
           <div className="space-y-4">
             <div className="bg-panel rounded-lg border border-gray-800 p-6">
-              <h3 className="text-white font-medium mb-3">Federations</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-3">Federations</SectionHeading>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {federations.map(f => (
                   <div key={f.id} className="bg-surface rounded p-3">
@@ -429,7 +472,7 @@ export default function WrestlerDashboard() {
             </div>
 
             <div className="bg-panel rounded-lg border border-gray-800 p-6">
-              <h3 className="text-white font-medium mb-3">Recent Events</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-3">Recent Events</SectionHeading>
               {narrative.map(n => (
                 <div key={n.id} className="py-2 border-b border-gray-800 last:border-0">
                   <span className="text-xs text-gray-500">{n.game_date}</span>
@@ -454,7 +497,7 @@ export default function WrestlerDashboard() {
             <Boundary name="manager offers" wait={wait}><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
             <Boundary name="my requests" wait={wait}><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
             <Boundary name="fan mail" wait={wait}><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
-            <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
+            <Boundary name="live feed"><LiveFeed eventStore={eventStore} connected={wsConnected} /></Boundary>
           </div>
           <div className="space-y-4">
             <Boundary name="multiplayer" wait={wait}><MultiplayerPanel worldId={worldId} dayKey={today} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
@@ -471,6 +514,13 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       </div>
-    </div>
+      <VoiceBackstoryDrawer
+        wrestlerId={wrestlerId}
+        wrestlerName={wrestler?.name}
+        open={voiceDrawerOpen}
+        onClose={() => setVoiceDrawerOpen(false)}
+      />
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
+    </PageShell>
   );
 }

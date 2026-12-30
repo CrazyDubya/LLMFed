@@ -66,4 +66,3 @@ it('displays tag team name and both co-champions for tag title reigns', async ()
   expect(reign.getByText('Iron Curtain')).toBeTruthy();
   expect(reign.getByText(/Marcus Vance & Viktor Kaine/)).toBeTruthy();
 });
-

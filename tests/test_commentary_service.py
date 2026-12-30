@@ -372,7 +372,7 @@ def test_colliding_match_ids_run_in_parallel_and_same_match_deduplicates(tmp_pat
     import time
     from sqlalchemy import event
     from agent_service.database import _configure_sqlite_connection
-    from game_service import character_agent
+    from game_service import llm_client
 
     engine = create_engine(f"sqlite:///{tmp_path / 'parallel_booth.db'}", connect_args={"check_same_thread": False})
     event.listen(engine, "connect", _configure_sqlite_connection)
@@ -407,7 +407,7 @@ def test_colliding_match_ids_run_in_parallel_and_same_match_deduplicates(tmp_pat
         entered_both.wait()
         return "0 | PBP | What a lariat!"
 
-    monkeypatch.setattr(character_agent, "_llm_call", slow_llm_call)
+    monkeypatch.setattr(llm_client, "llm_call", slow_llm_call)
 
     results = {}
     errors = []
@@ -454,7 +454,7 @@ def test_colliding_match_ids_run_in_parallel_and_same_match_deduplicates(tmp_pat
         release.wait(timeout=2.0)
         return "0 | PBP | Huge suplex!"
 
-    monkeypatch.setattr(character_agent, "_llm_call", single_flight_llm)
+    monkeypatch.setattr(llm_client, "llm_call", single_flight_llm)
     sf_results = []
     sf_errors = []
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PromotionWar, WarPromotion } from '../api/client';
 import PromotionWarPanel from './PromotionWarPanel';
@@ -43,10 +44,19 @@ it('lists each promotion with its share, rating and weeks won, and the head to h
       : Response.json({ message: 'unexpected' }, { status: 500 })
   )));
   localStorage.setItem('token', 'test-token');
-  render(<PromotionWarPanel worldId="world-1" />);
+  renderWithQuery(<PromotionWarPanel worldId="world-1" />);
 
-  const rows = await screen.findAllByRole('row');
-  expect(rows.slice(1).map(r => within(r).getAllByRole('cell').map(c => c.textContent))).toEqual([
+  const table = await screen.findByRole('table', { name: 'Promotion War' });
+  const colHeaders = within(table).getAllByRole('columnheader');
+  expect(colHeaders.map(h => h.textContent)).toEqual(['Promotion', 'Share', 'Rating', 'Weeks won']);
+  expect(colHeaders.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+
+  const rows = within(table).getAllByRole('row');
+  expect(rows.slice(1).map(r => {
+    const rowHeader = within(r).getByRole('rowheader');
+    expect(rowHeader.getAttribute('scope')).toBe('row');
+    return [rowHeader.textContent, ...within(r).getAllByRole('cell').map(c => c.textContent)];
+  })).toEqual([
     ['SW (you)', '41.3%', '72.4', '5'],
     ['Harbor Pro (player)', '33.0%', '70.1', '3'],
     ['Valley Indie', '25.8%', '-', '0'],
@@ -57,6 +67,6 @@ it('lists each promotion with its share, rating and weeks won, and the head to h
 
 it('says when the standings could not be read', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ message: 'World not found' }, { status: 404 })));
-  render(<PromotionWarPanel worldId="world-1" />);
+  renderWithQuery(<PromotionWarPanel worldId="world-1" />);
   expect((await screen.findByRole('alert')).textContent).toBe('Could not load the promotion war: World not found');
 });

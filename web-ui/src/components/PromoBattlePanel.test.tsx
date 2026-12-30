@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type PromoBattle } from '../api/client';
 import PromoBattlePanel from './PromoBattlePanel';
@@ -34,7 +35,7 @@ function mockLists(battles: PromoBattle[]) {
 
 it('shows each battle with both promos, the scores and the verdict', async () => {
   mockLists([judged]);
-  render(<PromoBattlePanel worldId="w" speakers={[{ id: 'kid', name: 'Danny Burns' }]} />);
+  renderWithQuery(<PromoBattlePanel worldId="w" speakers={[{ id: 'kid', name: 'Danny Burns' }]} />);
   expect(await screen.findByText('Danny Burns won the exchange with Ai Star.')).toBeDefined();
   expect(screen.getByText('Judge: Too short to land.')).toBeDefined();
   expect(screen.getByText(/words 4.1\/5/)).toBeDefined();
@@ -43,7 +44,7 @@ it('shows each battle with both promos, the scores and the verdict', async () =>
 it('cuts a promo against a rival, never against your own wrestler', async () => {
   mockLists([]);
   const start = vi.spyOn(api, 'startPromoBattle').mockResolvedValue(judged);
-  render(<PromoBattlePanel worldId="w" speakers={[{ id: 'kid', name: 'Danny Burns' }]} />);
+  renderWithQuery(<PromoBattlePanel worldId="w" speakers={[{ id: 'kid', name: 'Danny Burns' }]} />);
   expect(await screen.findByText('No promo battles yet. Cut a promo at a rival to start one.')).toBeDefined();
   const rival = screen.getByLabelText('Rival') as HTMLSelectElement;
   await waitFor(() => expect(rival.options.length).toBe(3));
@@ -63,7 +64,7 @@ it('lets you answer a battle aimed at your wrestler', async () => {
   };
   mockLists([open]);
   const answer = vi.spyOn(api, 'answerPromoBattle').mockResolvedValue(judged);
-  render(<PromoBattlePanel worldId="w" speakers={[{ id: 'ai', name: 'Ai Star' }]} />);
+  renderWithQuery(<PromoBattlePanel worldId="w" speakers={[{ id: 'ai', name: 'Ai Star' }]} />);
   const box = await screen.findByLabelText('Your answer for Ai Star');
   fireEvent.change(box, { target: { value: 'Big words, Danny.' } });
   fireEvent.click(screen.getByText('Answer'));

@@ -10,17 +10,11 @@ budget was spent), so a replay uses the template at the same moment.
 See ``game_service.llm_tape``.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 
 __all__ = ["LLMTapeDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
 
 
 class LLMTapeDB(Base):
@@ -39,4 +33,4 @@ class LLMTapeDB(Base):
     prompt_key = Column(String(64), nullable=False)
     occurrence = Column(Integer, nullable=False, default=0)
     content = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

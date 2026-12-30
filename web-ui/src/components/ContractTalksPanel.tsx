@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ContractRenewal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
+import { Button } from './ui';
 
 /**
  * A wrestler's own contract talks: the federation's offer, and accept,
@@ -9,30 +13,27 @@ import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
  * `dayKey` changes.
  */
 export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId: string; dayKey?: string | null }) {
-  const [renewal, setRenewal] = useState<ContractRenewal | null>(null);
+  const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [counter, setCounter] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWrestlerRenewal(wrestlerId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setRenewal(res.renewal);
-          setError('');
-        }
-      })
-      // A failed load shows nothing: the panel only matters while talks are on,
-      // and the dashboard already reports when the wrestler's data can't load.
-      .catch(() => {});
-    return () => controller.abort();
-  }, [wrestlerId, dayKey]);
+  const queryKey = ['wrestler-renewal', wrestlerId, dayKey ?? null] as const;
+  // A failed load shows nothing: the panel only matters while talks are on,
+  // and the dashboard already reports when the wrestler's data can't load.
+  const { data: renewal = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const res = await api.getWrestlerRenewal(wrestlerId, signal);
+      return res.renewal ?? null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   async function act(run: () => Promise<ContractRenewal>) {
     setBusy(true);
     try {
-      setRenewal(await run());
+      queryClient.setQueryData<ContractRenewal | null>(queryKey, await run());
       setError('');
     } catch (err) {
       setError(getErrorMessage(err));
@@ -46,7 +47,7 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
 
   return (
     <section aria-label="Contract talks" className="bg-panel rounded-lg border border-gray-800 p-4">
-      <h3 className="text-white font-medium">Contract talks</h3>
+      <SectionHeading as="h2" variant="panel" className="text-white font-medium">Contract talks</SectionHeading>
       {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
       {renewal && (
         <>
@@ -68,14 +69,14 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
           {renewal.outcome && <p className="mt-1 text-xs text-amber-300">{renewal.outcome}</p>}
           {renewal.status === 'offered' && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="success"
+                size="xs"
                 disabled={busy}
                 onClick={() => { void act(() => api.answerRenewal(renewal.id, 'accept')); }}
-                className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
               >
                 Accept
-              </button>
+              </Button>
               <label className="text-xs text-gray-400" htmlFor="renewal-counter">Ask for per week</label>
               <input
                 id="renewal-counter"

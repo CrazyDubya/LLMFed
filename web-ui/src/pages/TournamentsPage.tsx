@@ -1,13 +1,16 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { api, type Tournament, type TournamentBout, type TournamentFormat } from '../api/client';
 import CrownPanel from '../components/CrownPanel';
 import CupPanel from '../components/CupPanel';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 type Scope = { worldId: string; federationId: string };
 const PAGE_SIZE = 20;
@@ -36,6 +39,7 @@ export default function TournamentsPage() {
 }
 
 function TournamentHub({ scope }: { scope: Scope }) {
+  useDocumentTitle('Tournaments');
   const { worldId, federationId } = scope;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -91,7 +95,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
   }
 
   return (
-    <main className={frame}>
+    <PageShell mainClassName={frame}>
       <Link to="/promoter" className={link}>← Promoter dashboard</Link>
       <h1 className="text-3xl font-bold text-amber-300">Tournaments</h1>
       <p className="text-gray-400">Seed your roster, book bouts on your shows, and follow the results round by round.</p>
@@ -99,7 +103,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
       <CupPanel federationId={federationId} />
       <div className="grid gap-6 lg:grid-cols-2">
         <section className={panel} aria-label="Your tournaments">
-          <h2 className="mb-4 text-xl font-semibold">Your tournaments</h2>
+          <h2 className="heading-display mb-4 text-xl font-semibold">Your tournaments</h2>
           {tournaments.isPending && <p role="status">Loading tournaments…</p>}
           {tournaments.isError && <p role="alert">Could not load tournaments. <button className={link} onClick={() => tournaments.refetch()}>Retry</button></p>}
           {tournaments.data?.length === 0 && <p className="text-gray-400">No tournaments on this page.</p>}
@@ -117,7 +121,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </div>
         </section>
         <form className={`${panel} space-y-4`} onSubmit={create}>
-          <h2 className="text-xl font-semibold">Seed a tournament</h2>
+          <h2 className="heading-display text-xl font-semibold">Seed a tournament</h2>
           <label className="grid gap-1">Tournament name
             <input className={input} required maxLength={100} value={name} disabled={pending} onChange={e => setName(e.target.value)} />
           </label>
@@ -181,7 +185,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </button>
         </form>
       </div>
-    </main>
+    </PageShell>
   );
 }
 
@@ -201,7 +205,7 @@ function groupBouts(bouts: TournamentBout[]) {
 function LeagueStandings({ rows }: { rows: NonNullable<Tournament['standings']> }) {
   return (
     <section className={panel}>
-      <h2 id="league-standings" className="mb-2 text-lg font-semibold text-white">League standings</h2>
+      <h2 id="league-standings" className="heading-display mb-2 text-lg font-semibold text-white">League standings</h2>
       <p className="mb-3 text-sm text-gray-400">Win 3 · Draw 1 · Loss 0. Head-to-head breaks two-way ties; unresolved first place goes to a decider.</p>
       <table aria-labelledby="league-standings" className="w-full text-sm">
         <thead className="text-gray-400">
@@ -216,7 +220,7 @@ function LeagueStandings({ rows }: { rows: NonNullable<Tournament['standings']> 
         <tbody>
           {rows.map(row => (
             <tr key={row.wrestler_id} className="border-t border-gray-800">
-              <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
+              <th scope="row" className="py-2 text-left font-medium"><WrestlerLink id={row.wrestler_id} name={row.name} /></th>
               <td className="px-2 text-right">{row.wins}</td>
               <td className="px-2 text-right">{row.draws}</td>
               <td className="px-2 text-right">{row.losses}</td>
@@ -235,6 +239,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
   const key = detailKey(scope, id);
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => api.getTournament(worldId, federationId, id, signal), retry: false });
   const cup = detail.data;
+  useDocumentTitle(cup?.name, 'Tournaments');
   const hasReady = !!cup?.bouts.some(b => b.status === 'ready');
   const shows = useQuery({
     queryKey: ['tournament-shows', worldId, federationId], enabled: hasReady,
@@ -274,15 +279,15 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
     }
   }
 
-  if (!cup) return <main className={frame}>
+  if (!cup) return <PageShell mainClassName={frame}>
     {detail.isPending ? <p role="status">Loading bracket…</p>
       : <p role="alert">Could not load this tournament. <Link to="/tournaments" className={link}>Back to tournaments</Link></p>}
-  </main>;
+  </PageShell>;
 
   const entrants = new Map(cup.participants.map(p => [p.wrestler_id, p]));
   const league = cup.format === 'round_robin';
   return (
-    <main className={frame}>
+    <PageShell mainClassName={frame}>
       <Link to="/tournaments" className={link}>← Tournaments</Link>
       <header className="rounded-xl border border-amber-900 bg-panel p-6">
         <p className="text-sm font-semibold uppercase tracking-wider text-amber-300">{formats[cup.format]} · {cup.participant_count} entrants</p>
@@ -298,7 +303,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {groupBouts(cup.bouts).map(([label, bouts]) => (
           <section className={panel} key={label} aria-label={label}>
-            <h2 className="mb-3 text-lg font-semibold text-white">{label}</h2>
+            <h2 className="heading-display mb-3 text-lg font-semibold text-white">{label}</h2>
             <ul className="space-y-3">
               {bouts.map(bout => {
                 const upcoming = shows.data?.filter(show => !bout.show_date || show.game_date > bout.show_date);
@@ -340,6 +345,6 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
           </section>
         ))}
       </div>
-    </main>
+    </PageShell>
   );
 }

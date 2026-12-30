@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FederationIntents, IntentDecision, WrestlerIntent } from '../../api/client';
+import { Button } from '../../components/ui';
 import {
   INTENT_STATUS_CLASSES,
   INTENT_STATUS_LABELS,
@@ -48,10 +49,9 @@ function PendingRow({ intent, busy, onResolve }: {
           )}
         </div>
         <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => decide('grant')}
-            className="rounded bg-green-700 px-3 py-1 text-xs text-white hover:bg-green-600 disabled:bg-gray-700">
+          <Button variant="success" size="xs" disabled={busy} onClick={() => decide('grant')}>
             Grant
-          </button>
+          </Button>
           <button type="button" disabled={busy} onClick={() => decide('deny')}
             className="rounded bg-red-800 px-3 py-1 text-xs text-white hover:bg-red-700 disabled:bg-gray-700">
             Deny
@@ -96,7 +96,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
       {data && (
         <>
           <section className="rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 className="font-semibold text-white">Waiting on you ({pending.length})</h2>
+            <h2 className="heading-display font-semibold text-white">Waiting on you ({pending.length})</h2>
             <p className="mt-1 text-sm text-gray-400">
               Wrestlers ask for matches, title shots and feuds. Granting books them on an upcoming card or starts
               the storyline. Turning them down, or leaving a request too long, costs morale.
@@ -113,7 +113,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
           </section>
 
           <section className="rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 className="font-semibold text-white">Recently answered</h2>
+            <h2 className="heading-display font-semibold text-white">Recently answered</h2>
             {recent.length === 0 ? (
               <p className="mt-2 text-sm text-gray-500">No answered requests yet.</p>
             ) : (

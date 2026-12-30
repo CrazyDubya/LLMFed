@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type CustomScenario, type ManagerStyle, type Player, type PlayerOptions, type PlayerType } from '../api/client';
 import ChangePasswordForm from '../components/ChangePasswordForm';
 import ContentPackPicker from '../components/ContentPackPicker';
 import InviteJoin from '../components/InviteJoin';
+import NotificationBell from '../components/NotificationBell';
 import type { ContentPack } from '../utils/contentPack';
 import { scenarioProblem } from '../utils/scenarioFile';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { ConfirmButton, EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { StatusBanner, ConfirmButton, EmptyState, PageShell, Tabs, cx, inputClass, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 type SetupSection = 'continue' | 'new' | 'join' | 'watch' | 'account';
 
@@ -50,7 +52,7 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
             type="text"
             value={text}
             onChange={e => setText(e.target.value)}
-            className="min-w-0 flex-1 p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+            className={cx(inputClass, 'min-w-0 flex-1 py-2.5 text-sm')}
             placeholder="Paste what the host sent you"
           />
           <button
@@ -184,6 +186,7 @@ function AccountApiKeyPanel() {
 }
 
 export default function GameSetupPage() {
+  useDocumentTitle('Your Worlds');
   const { user, logout } = useAuth();
   const [changingPassword, setChangingPassword] = useState(false);
   const { savedWorldId, savedWorldIds, setGame } = useGame();
@@ -338,18 +341,24 @@ export default function GameSetupPage() {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-surface p-8">
-      <div className="max-w-2xl mx-auto">
-        <div className="flex flex-wrap justify-between items-center gap-y-2 mb-8">
-          <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button type="button" onClick={() => navigate('/puzzle')} className="text-sm text-gray-400 hover:text-gray-200">Booking puzzle of the day</button>
-            <span className="text-gray-400">{user?.username}</span>
-            <button type="button" aria-expanded={changingPassword} onClick={() => setChangingPassword(open => !open)} className="text-sm text-gray-400 hover:text-gray-200">Password</button>
-            <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
-          </div>
+  const header = (
+    <header className="px-8 pt-8">
+      <div className="max-w-2xl mx-auto flex flex-wrap justify-between items-center gap-y-2 mb-8">
+        <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button type="button" onClick={() => navigate('/puzzle')} className="text-sm text-gray-400 hover:text-gray-200">Booking puzzle of the day</button>
+          <span className="text-gray-400">{user?.username}</span>
+          <NotificationBell />
+          <button type="button" aria-expanded={changingPassword} onClick={() => setChangingPassword(open => !open)} className="text-sm text-gray-400 hover:text-gray-200">Password</button>
+          <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
         </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header} mainClassName="px-8 pb-8">
+      <div className="max-w-2xl mx-auto">
         {changingPassword && <ChangePasswordForm onClose={() => setChangingPassword(false)} />}
 
         {step === 'mode' && (
@@ -363,7 +372,7 @@ export default function GameSetupPage() {
           />
         )}
 
-        <div {...tabPanelProps(current, 'setup')} className="focus:outline-none">
+        <div {...tabPanelProps(current, 'setup')}>
         {current === 'continue' && !hasSomethingToContinue && (
           <EmptyState
             title="Nothing to continue yet"
@@ -383,7 +392,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && savedWorldId && canContinue && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 flex items-center justify-between">
-            <h2 className="text-xl text-white">Saved Game</h2>
+            <h2 className="heading-display text-xl text-white">Saved Game</h2>
             <button
               onClick={() => openGame(savedWorldId, savedPlayer)}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded transition-colors"
@@ -398,7 +407,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && otherWorldIds.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-1">Other Timelines</h2>
+            <h2 className="heading-display text-xl text-white mb-1">Other Timelines</h2>
             <p className="text-xs text-gray-400 mb-4">
               Return to your original world or switch between previously opened branches.
             </p>
@@ -428,7 +437,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && checkpoints.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-1">Saved Checkpoints</h2>
+            <h2 className="heading-display text-xl text-white mb-1">Saved Checkpoints</h2>
             <p className="text-xs text-gray-400 mb-4">
               Reopen a checkpoint in a separate what-if branch without changing your original world.
             </p>
@@ -465,7 +474,7 @@ export default function GameSetupPage() {
 
         {current === 'watch' && watching.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-4">Worlds You Watch</h2>
+            <h2 className="heading-display text-xl text-white mb-4">Worlds You Watch</h2>
             <ul className="space-y-2">
               {watching.map(w => (
                 <li
@@ -492,7 +501,7 @@ export default function GameSetupPage() {
         {current === 'join' && (
           <section aria-labelledby="join-heading" className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 space-y-3">
             <div>
-              <h2 id="join-heading" className="text-xl text-white">Join a Shared World</h2>
+              <h2 id="join-heading" className="heading-display text-xl text-white">Join a Shared World</h2>
               <p className="text-xs text-gray-400">Paste the invite link or code its host sent you.</p>
             </div>
             <InviteLookup purpose="join" />
@@ -502,7 +511,7 @@ export default function GameSetupPage() {
         {current === 'watch' && (
           <section aria-labelledby="watch-heading" className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 space-y-3">
             <div>
-              <h2 id="watch-heading" className="text-xl text-white">Watch a World</h2>
+              <h2 id="watch-heading" className="heading-display text-xl text-white">Watch a World</h2>
               <p className="text-xs text-gray-400">Watchers follow the shows and news but play no part. Paste a watch invite from the host.</p>
             </div>
             <InviteLookup purpose="watch" />
@@ -514,13 +523,13 @@ export default function GameSetupPage() {
         {/* World Name */}
         {current === 'new' && (
         <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-          <h2 className="text-xl text-white mb-4"><label htmlFor="world-name">World Name</label></h2>
+          <h2 className="heading-display text-xl text-white mb-4"><label htmlFor="world-name">World Name</label></h2>
           <input
             id="world-name"
             type="text"
             value={worldName}
             onChange={e => setWorldName(e.target.value)}
-            className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+            className={cx(inputClass, 'py-3')}
             placeholder="Name your wrestling world..."
           />
           <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
@@ -591,7 +600,7 @@ export default function GameSetupPage() {
               id="history-years"
               value={historyYears}
               onChange={e => setHistoryYears(Number(e.target.value))}
-              className="w-full p-2 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+              className={inputClass}
             >
               {HISTORY_CHOICES.map(c => <option key={c.years} value={c.years}>{c.label}</option>)}
             </select>
@@ -609,7 +618,7 @@ export default function GameSetupPage() {
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
             >
               <div className="text-4xl mb-4">&#127919;</div>
-              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Promoter Mode</h2>
+              <h2 className="heading-display text-xl text-white mb-2 group-hover:text-amber-400">Promoter Mode</h2>
               <p className="text-gray-400 text-sm">
                 Build a wrestling empire. Book shows, sign talent, create championships,
                 and shape storylines. Start from a small indie promotion and grow to global dominance.
@@ -624,7 +633,7 @@ export default function GameSetupPage() {
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
             >
               <div className="text-4xl mb-4">&#128170;</div>
-              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>
+              <h2 className="heading-display text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>
               <p className="text-gray-400 text-sm">
                 Create your character. Train skills, cut promos, form alliances,
                 chase championships. Start as an unknown rookie and become a legend.
@@ -639,7 +648,7 @@ export default function GameSetupPage() {
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
             >
               <div className="text-4xl mb-4">&#128188;</div>
-              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Manager Mode</h2>
+              <h2 className="heading-display text-xl text-white mb-2 group-hover:text-amber-400">Manager Mode</h2>
               <p className="text-gray-400 text-sm">
                 Sign wrestlers from any promotion, do their talking, push the bookers for title shots
                 and live off your cut of their pay.
@@ -652,7 +661,7 @@ export default function GameSetupPage() {
         {step === 'promoter' && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl text-white">{hired ? 'Get Hired' : 'Create Your Federation'}</h2>
+              <h2 className="heading-display text-xl text-white">{hired ? 'Get Hired' : 'Create Your Federation'}</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div className="space-y-4">
@@ -672,7 +681,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={fedName}
                   onChange={e => setFedName(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className={cx(inputClass, 'py-3')}
                   placeholder="e.g. Apex Pro Wrestling"
                 />
               </div>}
@@ -681,11 +690,11 @@ export default function GameSetupPage() {
                 <textarea id="setup-description"
                   value={fedDesc}
                   onChange={e => setFedDesc(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
+                  className={cx(inputClass, 'py-3 h-24 resize-none')}
                   placeholder="A new indie promotion focused on..."
                 />
               </div>}
-              {error && <p className="text-red-400 text-sm">{error}</p>}
+              {error && <StatusBanner as="p" variant="inline" tone="error" className="text-sm">{error}</StatusBanner>}
               <button
                 onClick={() => startGame('promoter')}
                 disabled={loading}
@@ -703,7 +712,7 @@ export default function GameSetupPage() {
             onSubmit={e => { e.preventDefault(); void startGame('manager'); }}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-xl text-white">Create Your Manager</h2>
+              <h2 className="heading-display text-xl text-white">Create Your Manager</h2>
               <button type="button" onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div>
@@ -750,7 +759,7 @@ export default function GameSetupPage() {
         {step === 'wrestler' && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl text-white">Create Your Wrestler</h2>
+              <h2 className="heading-display text-xl text-white">Create Your Wrestler</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div className="space-y-4">
@@ -760,7 +769,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={wrestlerName}
                   onChange={e => setWrestlerName(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className={cx(inputClass, 'py-3')}
                   placeholder="e.g. Thunder Rose"
                 />
               </div>
@@ -769,7 +778,7 @@ export default function GameSetupPage() {
                 <textarea id="setup-gimmick-character"
                   value={wrestlerGimmick}
                   onChange={e => setWrestlerGimmick(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-20 resize-none"
+                  className={cx(inputClass, 'py-3 h-20 resize-none')}
                   placeholder="A fierce competitor who..."
                 />
               </div>
@@ -779,7 +788,7 @@ export default function GameSetupPage() {
                   <select id="setup-wrestling-style"
                     value={wrestlerStyle}
                     onChange={e => setWrestlerStyle(e.target.value)}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="allrounder">All-Rounder</option>
                     <option value="technical">Technical</option>
@@ -794,7 +803,7 @@ export default function GameSetupPage() {
                   <select id="setup-alignment"
                     value={alignment}
                     onChange={e => setAlignment(e.target.value)}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="face">Face (Fan Favorite)</option>
                     <option value="heel">Heel (Villain)</option>
@@ -806,7 +815,7 @@ export default function GameSetupPage() {
                   <select id="setup-division"
                     value={division}
                     onChange={e => setDivision(e.target.value as 'male' | 'female' | 'non_binary')}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="male">Men's</option>
                     <option value="female">Women's</option>
@@ -814,7 +823,7 @@ export default function GameSetupPage() {
                   </select>
                 </div>
               </div>
-              {error && <p className="text-red-400 text-sm">{error}</p>}
+              {error && <StatusBanner as="p" variant="inline" tone="error" className="text-sm">{error}</StatusBanner>}
               <button
                 onClick={() => startGame('wrestler')}
                 disabled={loading}
@@ -827,6 +836,6 @@ export default function GameSetupPage() {
         )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

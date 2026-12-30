@@ -1,3 +1,4 @@
+import { SectionHeading } from './ui';
 /**
  * SchedulerControls - UI for the auto-ticker scheduler.
  *
@@ -8,6 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { api, type SchedulerStatus } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
+import { StatusBanner } from './ui';
 
 const actionErrors = {
   refresh: 'Could not load auto-ticker status',
@@ -57,7 +59,7 @@ export default function SchedulerControls() {
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Auto-Ticker</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Auto-Ticker</SectionHeading>
         <span className={`flex items-center gap-1.5 text-xs ${
           status?.running ? 'text-green-400' : 'text-gray-500'
         }`}>
@@ -110,9 +112,9 @@ export default function SchedulerControls() {
       </div>
 
       {error && (
-        <div role="alert" className="mt-2 p-2 bg-red-900/20 border border-red-800/50 rounded text-xs text-red-400">
+        <StatusBanner variant="compact" tone="error" className="mt-2">
           {error}
-        </div>
+        </StatusBanner>
       )}
 
       {status && status.ticks_completed > 0 && (
@@ -125,9 +127,9 @@ export default function SchedulerControls() {
       )}
 
       {status?.recent_errors && status.recent_errors.length > 0 && (
-        <div className="mt-2 p-2 bg-red-900/20 border border-red-800/50 rounded text-xs text-red-400">
+        <StatusBanner variant="compact" tone="error" className="mt-2">
           {status.recent_errors[status.recent_errors.length - 1]}
-        </div>
+        </StatusBanner>
       )}
     </div>
   );

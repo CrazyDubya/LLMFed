@@ -21,6 +21,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from game_service.dates import days_between
 from models.game_models import (
     BackstageTalkDB, ContractDB, GameFederationDB, GameWrestlerDB, PressConferenceDB, ShowDB, StorylineDB, WorldDB,
 )
@@ -45,10 +46,6 @@ GOALS = (
     ("talk", "Talk to someone backstage", "Wrestlers have wants. Sit one down backstage and hear them out.",
      "talent"),
 )
-
-
-def _days_between(a: str, b: str) -> int:
-    return (date.fromisoformat(b) - date.fromisoformat(a)).days
 
 
 def _counts(db: Session, world_id: str, fed_id: str) -> dict:
@@ -124,7 +121,7 @@ def _nudges(db: Session, world: WorldDB, fed: GameFederationDB) -> list[dict]:
                     "text": f"{w.name}'s deal ends {c.end_date}. You can talk renewal in Talent Offers."})
     from game_service.ppv_calendar_service import get_next_ppv
     ppv = get_next_ppv(db, fed.id, today)
-    if ppv is not None and _days_between(today, ppv.scheduled_date) <= PPV_SOON_DAYS:
+    if ppv is not None and days_between(today, ppv.scheduled_date) <= PPV_SOON_DAYS:
         out.append({"key": "ppv", "screen": "shows", "urgent": False,
                     "text": f"{ppv.name} is on {ppv.scheduled_date}. Build its card on the Shows screen."})
     sad = db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
@@ -141,7 +138,7 @@ def view(db: Session, world: WorldDB, fed_id: str) -> dict:
     fed = db.get(GameFederationDB, fed_id)
     if s is None or fed is None:
         return {"status": "not_started"}
-    day = _days_between(s["started"], world.current_game_date) + 1
+    day = days_between(s["started"], world.current_game_date) + 1
     ends = (date.fromisoformat(s["started"]) + timedelta(days=DAYS - 1)).isoformat()
     counts = _counts(db, world.id, fed_id)
     base = s.get("baseline") or {}

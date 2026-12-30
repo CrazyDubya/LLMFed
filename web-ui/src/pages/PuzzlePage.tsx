@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type Puzzle } from '../api/client';
 import Face from '../components/Face';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 import { getErrorMessage } from '../utils/errors';
 
 const button = 'rounded border border-gray-700 px-3 py-1 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-40';
@@ -9,6 +11,7 @@ const SPOTS = ['Opener', 'Second', 'Third', 'Semi-main', 'Main event'];
 
 /** One card a day, the same problem for everyone. */
 export default function PuzzlePage() {
+  useDocumentTitle('Booking Puzzle');
   const [game, setGame] = useState<Puzzle | null>(null);
   const [card, setCard] = useState<string[][]>(SPOTS.map(() => ['', '']));
   const [busy, setBusy] = useState(false);
@@ -48,8 +51,7 @@ export default function PuzzlePage() {
   };
 
   return (
-    <main className="min-h-screen bg-surface">
-      <div className="mx-auto max-w-4xl space-y-5 px-4 py-6 text-sm text-gray-300 sm:px-6">
+    <PageShell mainClassName="mx-auto max-w-4xl space-y-5 px-4 py-6 text-sm text-gray-300 sm:px-6">
         <Link to="/setup" className="text-gray-400 hover:text-gray-200">Your worlds</Link>
         <h1 className="text-2xl font-bold text-amber-400">Booking puzzle of the day</h1>
         {error && <p role="alert" className="text-red-400">{error}</p>}
@@ -98,7 +100,7 @@ export default function PuzzlePage() {
 
             {game.goes.length > 0 && (
               <section aria-label="Your goes" className="space-y-2">
-                <h2 className="font-semibold text-white">Your goes</h2>
+                <h2 className="heading-display font-semibold text-white">Your goes</h2>
                 {game.goes.map((g, i) => (
                   <div key={i} className="rounded border border-gray-800 p-2">
                     <p><strong className="text-amber-300">{g.score}</strong>: matches {g.parts.matches}, crowd {g.parts.crowd}, story {g.parts.story}</p>
@@ -114,7 +116,7 @@ export default function PuzzlePage() {
             )}
             {game.board.length > 0 && (
               <section aria-label="Today's scores">
-                <h2 className="font-semibold text-white">Today, among people in your worlds</h2>
+                <h2 className="heading-display font-semibold text-white">Today, among people in your worlds</h2>
                 <ol className="space-y-1">
                   {game.board.map((b, i) => (
                     <li key={i} className={`flex justify-between ${b.you ? 'text-amber-300' : ''}`}><span>{i + 1}. {b.name}</span><span>{b.score}</span></li>
@@ -124,7 +126,6 @@ export default function PuzzlePage() {
             )}
           </>
         )}
-      </div>
-    </main>
+    </PageShell>
   );
 }

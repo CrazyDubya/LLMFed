@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type MagazineIssue } from '../api/client';
 import { PictureCard } from './MomentCards';
 

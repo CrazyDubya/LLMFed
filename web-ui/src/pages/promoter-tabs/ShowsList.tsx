@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ShowSummary } from '../../api/client';
 import { Badge, EmptyState } from '../../components/ui';
 import { formatDollars } from '../../utils/currency';
@@ -32,7 +32,7 @@ export default function ShowsList({ shows, today, bookFormId }: {
     <div className="space-y-6">
       <section aria-labelledby="upcoming-shows" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="upcoming-shows" className="text-lg font-semibold text-white">Coming up</h2>
+          <h2 id="upcoming-shows" className="heading-display text-lg font-semibold text-white">Coming up</h2>
           {empty > 0 && (
             <p className="text-sm text-red-300">
               {empty === 1 ? '1 show has' : `${empty} shows have`} nothing booked yet.
@@ -50,7 +50,7 @@ export default function ShowsList({ shows, today, bookFormId }: {
 
       {past.length > 0 && (
         <section aria-labelledby="past-shows" className="space-y-3">
-          <h2 id="past-shows" className="text-lg font-semibold text-white">Past shows</h2>
+          <h2 id="past-shows" className="heading-display text-lg font-semibold text-white">Past shows</h2>
           {past.map(show => <PastShow key={show.id} show={show} />)}
         </section>
       )}

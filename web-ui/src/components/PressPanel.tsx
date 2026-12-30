@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PressConference, type PressView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isPressView, scoopNote } from '../utils/press';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PressPanelProps {
   worldId: string;
@@ -17,18 +20,20 @@ const MOOD_COLOUR: Record<string, string> = {
 
 /** The writers who cover your promotion, the press conference after a big show, their scoops, and leaks. */
 export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
-  const [view, setView] = useState<PressView | null>(null);
+  const queryClient = useQueryClient();
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPress(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isPressView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['press', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getPress(worldId, signal);
+      return isPressView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -38,7 +43,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isPressView(data)) setView(data);
+      if (isPressView(data)) queryClient.setQueryData<PressView | null>(queryKey, data);
       setPicks({});
     } catch (e) {
       setError(getErrorMessage(e));
@@ -65,7 +70,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="press-heading">
       <div>
-        <h3 id="press-heading" className="text-sm font-semibold text-amber-300">The press</h3>
+        <SectionHeading as="h2" variant="panel" id="press-heading" className="text-sm font-semibold text-amber-300">The press</SectionHeading>
         <p className="text-xs text-gray-500">
           Four writers cover the business. Some care more about being right than others.
         </p>
@@ -120,7 +125,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
 
       {view.scoops.length > 0 && (
         <div className="space-y-1">
-          <h4 className="text-xs font-semibold text-gray-300">What they're saying about you</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-300">What they're saying about you</SectionHeading>
           <ul className="space-y-1">
             {view.scoops.map(s => (
               <li key={s.id} className="text-xs text-gray-300">

@@ -4,7 +4,7 @@ import sqlite3
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from agent_service import json_text
 
@@ -98,8 +98,6 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False
 )
 
-Base = declarative_base()
-
 # Sync engine for call sites that still use the classic Session API
 # (db.query / db.commit without await). Async get_db() stays for routes
 # that already await AsyncSession. FastAPI runs this sync dependency in a
@@ -147,7 +145,7 @@ def get_db_sync():
 
 
 def _model_base():
-    # Models register on models.db_models.Base, not the unused Base above.
+    # Ensure all ORM models are imported so their tables register on Base.metadata.
     import models  # noqa: F401
     from models.db_models import Base as ModelBase
     return ModelBase

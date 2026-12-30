@@ -105,7 +105,8 @@ def _fed_names(db: Session, world_id: str) -> Dict[str, str]:
 
 
 def _match_rows(db: Session, world_id: str, start: str, end: str):
-    return (db.query(MatchDB, ShowDB)
+    return (db.query(MatchDB.id, MatchDB.match_rating,
+                     ShowDB.name, ShowDB.game_date, ShowDB.attendance, ShowDB.capacity)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(MatchDB.world_id == world_id, MatchDB.is_completed, MatchDB.match_rating.isnot(None),
@@ -145,9 +146,9 @@ def _match_participants(db: Session, world_id: str, start: str, end: str) -> Dic
 
 def _wrestler_ratings(match_rows, participants: Dict[str, List[str]]) -> Dict[str, List[float]]:
     ratings: Dict[str, List[float]] = {}
-    for match, _show in match_rows:
-        for wid in participants.get(match.id, ()):
-            ratings.setdefault(wid, []).append(match.match_rating)
+    for match_id, match_rating, *_ in match_rows:
+        for wid in participants.get(match_id, ()):
+            ratings.setdefault(wid, []).append(match_rating)
     return ratings
 
 
@@ -205,20 +206,20 @@ def _match_candidates(
 ) -> List[Candidate]:
     rows = _match_rows(db, world.id, start, end) if match_rows is None else match_rows
     parts = _match_participants(db, world.id, start, end) if participants is None else participants
-    ids = {wid for match, _show in rows for wid in parts.get(match.id, ())}
+    ids = {wid for match_id, *_ in rows for wid in parts.get(match_id, ())}
     names = dict(known_names) if known_names else {}
     missing_ids = ids - names.keys()
     if missing_ids:
         names.update(_names(db, missing_ids))
     out = []
-    for match, show in rows:
-        who = " vs ".join(names.get(p, "Unknown") for p in parts.get(match.id, ())) or "A match"
-        crowd = (show.attendance or 0) / max(1, show.capacity or 1)
+    for match_id, match_rating, show_name, show_date, attendance, capacity in rows:
+        who = " vs ".join(names.get(p, "Unknown") for p in parts.get(match_id, ())) or "A match"
+        crowd = (attendance or 0) / max(1, capacity or 1)
         out.append({
-            "id": match.id, "label": who,
-            "detail": f"{match.match_rating:.1f} stars at {show.name} ({show.game_date})",
-            "writers": match.match_rating * 20,
-            "fans": match.match_rating * 10 + crowd * 20,
+            "id": match_id, "label": who,
+            "detail": f"{match_rating:.1f} stars at {show_name} ({show_date})",
+            "writers": match_rating * 20,
+            "fans": match_rating * 10 + crowd * 20,
         })
     return out
 

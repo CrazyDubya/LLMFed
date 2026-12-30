@@ -1,9 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type PPVCalendarEntry } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { cx, inputClass } from './ui';
 
-const inputClass = 'w-full rounded border border-gray-700 bg-surface px-3 py-2 text-sm text-white';
+const fieldInputClass = cx(inputClass, 'text-sm');
 const buttonClass = 'rounded border border-amber-800 bg-amber-900/50 px-3 py-1.5 text-sm font-medium text-amber-200 hover:bg-amber-900 disabled:opacity-50';
 const displayLabel = (value: string) => value.replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
 
@@ -111,17 +112,17 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
         <fieldset disabled={busy} className={`grid gap-3 ${editing ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
           <label className="space-y-1 text-sm text-gray-300">
             <span>PPV name</span>
-            <input className={inputClass} required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
+            <input className={fieldInputClass} required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
           </label>
           {!editing && (
             <label className="space-y-1 text-sm text-gray-300">
               <span>Theme</span>
-              <input className={inputClass} maxLength={50} value={theme} onChange={event => setTheme(event.target.value)} />
+              <input className={fieldInputClass} maxLength={50} value={theme} onChange={event => setTheme(event.target.value)} />
             </label>
           )}
           <label className="space-y-1 text-sm text-gray-300">
             <span>PPV date</span>
-            <input className={inputClass} type="date" required aria-describedby="ppv-date-help"
+            <input className={fieldInputClass} type="date" required aria-describedby="ppv-date-help"
               value={date} onChange={event => setDate(event.target.value)} />
           </label>
         </fieldset>
@@ -142,7 +143,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
     <section aria-labelledby="ppv-calendar-title" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="ppv-calendar-title" className="text-xl font-bold text-amber-400">PPV Calendar</h2>
+          <h2 id="ppv-calendar-title" className="heading-display text-xl font-bold text-amber-400">PPV Calendar</h2>
           <p className="mt-1 text-sm text-gray-400">Upcoming pay-per-views across the universe</p>
         </div>
         {federationId && gameDate && (
@@ -163,7 +164,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
       )}
       {loading ? <p role="status" className="mt-4 text-sm text-gray-400">Loading PPV calendar…</p>
         : events.length > 0 ? (
-          <ol className="mt-4 grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-2">
+          <ol tabIndex={0} aria-label="Upcoming pay-per-views" className="mt-4 grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-2">
             {events.map(ppv => (
               <li key={ppv.id} className="min-w-0 break-words rounded border border-gray-800 bg-inset p-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

@@ -861,7 +861,15 @@ def _update_match_segment(
     missing = [wid for wid in new_wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    from game_service import brand_service, briefcase_service, divisions, incident_service
+    from game_service import brand_service, briefcase_service, divisions, incident_service, stakes_service
+    _require_federation_roster(db, show, new_wrestler_ids, booked_by_federation_id=segment.booked_by_federation_id)
+    stakes_service.check_sides(db, show.world_id, show.game_date, new_wrestler_ids, teams)
+    stakes = stakes_service.stakes_of(match)
+    if stakes:
+        sides: dict = {}
+        for wid, team in zip(new_wrestler_ids, teams):
+            sides.setdefault(wid if team is None else team, []).append(wid)
+        stakes = stakes_service.validate_booking(db, stakes["kind"], new_wrestler_ids, sides)
     brand_service.check_booking(db, show, new_wrestler_ids)
     incident_service.check_booking(db, show.federation_id, new_wrestler_ids)
     brand_service.check_title(db, show, championship)
@@ -894,6 +902,8 @@ def _update_match_segment(
 
     new_planned_finish = match_rules.finish_for(new_match_type, new_planned_finish)
 
+    if stakes:
+        match.notes = {**(match.notes or {}), "stakes": stakes}
     match.match_type = new_match_type
     match.stipulation = new_stipulation
     match.is_title_match = new_is_title_match
@@ -968,6 +978,7 @@ def _update_promo_segment(
         )}
         if len(wrestlers) != len(wrestler_ids):
             raise ValueError("Wrestler not found in this world")
+        _require_federation_roster(db, show, wrestler_ids, booked_by_federation_id=segment.booked_by_federation_id)
         from game_service import brand_service
         brand_service.check_booking(db, show, wrestler_ids)
 
@@ -1042,7 +1053,13 @@ def _update_angle_segment(
     new_description = updates["description"] if "description" in fields_set else None
 
     angle_service.validate(new_kind, new_wrestler_id, new_target_id)
-    ids = {wid for wid in (new_wrestler_id, new_target_id) if wid}
+    partners = updates.get("partners", existing_angle.get("partners")) or []
+    against = updates.get("against", existing_angle.get("against")) or []
+    ends = updates.get("ends", existing_angle.get("ends"))
+    angle_service.check_group(db, new_kind, new_wrestler_id, new_target_id, partners, against)
+    ids = {wid for wid in (new_wrestler_id, new_target_id, *partners, *against) if wid}
+    signed = ids - {new_wrestler_id} if new_surprise else ids
+    _require_federation_roster(db, show, signed, booked_by_federation_id=segment.booked_by_federation_id)
     wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == show.world_id,
         GameWrestlerDB.id.in_(ids),
@@ -1054,6 +1071,9 @@ def _update_angle_segment(
     lead = wrestlers[new_wrestler_id]
     target = wrestlers.get(new_target_id) if new_target_id else None
     new_angle_payload: dict = {
+        **({"partners": partners} if partners else {}),
+        **({"against": against} if against else {}),
+        **({"ends": ends or "clean"} if new_kind == "signing" else {}),
         "kind": new_kind,
         "wrestler_id": new_wrestler_id,
         "target_wrestler_id": new_target_id,
@@ -1065,7 +1085,7 @@ def _update_angle_segment(
         if surprise_kind is None:
             raise ValueError(surprise_service.why_not(db, lead, federation_id, show.game_date))
         world = db.get(WorldDB, show.world_id)
-        lead_days = surprise_service._days(world.current_game_date, show.game_date) if world else None
+        lead_days = surprise_service.safe_days_between(world.current_game_date, show.game_date) if world else None
         if lead_days is not None and lead_days > surprise_service.MAX_LEAD_DAYS:
             raise ValueError(
                 f"Book a surprise at most {surprise_service.MAX_LEAD_DAYS} days ahead; secrets don't keep longer."
@@ -1095,7 +1115,10 @@ def _update_angle_segment(
         new_angle_payload["surprise"] = surprise_meta
         segment.description = surprise_service.HIDDEN_DESCRIPTION
     else:
-        segment.description = (new_description or "").strip() or angle_service.describe(new_kind, lead, target)
+        if "description" in fields_set or existing_surprise or new_angle_payload != existing_angle:
+            segment.description = (new_description or "").strip() or angle_service.describe(
+                new_kind, lead, target, [wrestlers[w] for w in partners], [wrestlers[w] for w in against],
+            )
 
     segment.segment_type = angle_service.SEGMENT_TYPE[new_kind]
     segment.angle = new_angle_payload
@@ -1177,6 +1200,8 @@ def get_show_card(db: Session, show_id: str) -> list:
     """Get all segments for a show in order."""
     return db.query(ShowSegmentDB).options(
         selectinload(ShowSegmentDB.match)
+        .defer(MatchDB.simulation_log)
+        .defer(MatchDB.commentary)
         .selectinload(MatchDB.participants)
         .selectinload(MatchParticipantDB.wrestler),
     ).filter(

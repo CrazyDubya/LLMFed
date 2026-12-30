@@ -159,6 +159,7 @@ def test_angle_route_rejects_rival_federation_wrestlers(booking_client):  # noqa
     b = booking_client
     w_a1_id, w_a_debut_id, w_b1_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
     with b.sessions.begin() as db:
+        db.query(ContractDB).filter(ContractDB.wrestler_id.in_([w_a1_id, w_a_debut_id, w_b1_id])).delete()
         rival = GameFederationDB(world_id=b.world_id, name="Rival Fed")
         db.add(rival)
         db.flush()
@@ -189,6 +190,7 @@ def test_angle_route_allows_loaned_in_and_rejects_loaned_out_wrestler(booking_cl
     b = booking_client
     home_id, loaned_in_id, loaned_out_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
     with b.sessions.begin() as db:
+        db.query(ContractDB).filter(ContractDB.wrestler_id.in_([home_id, loaned_in_id, loaned_out_id])).delete()
         partner = GameFederationDB(world_id=b.world_id, name="Partner Fed")
         db.add(partner)
         db.flush()

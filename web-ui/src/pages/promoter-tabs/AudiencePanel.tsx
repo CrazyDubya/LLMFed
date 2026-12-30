@@ -21,7 +21,7 @@ export default function AudiencePanel({
     <section aria-labelledby="promoter-audience" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 id="promoter-audience" className="text-lg font-semibold text-white">Audience</h2>
+          <h2 id="promoter-audience" className="heading-display text-lg font-semibold text-white">Audience</h2>
           <p className="mt-1 text-sm text-gray-400">Who follows your promotion and how that changes after each show.</p>
         </div>
         {current && (

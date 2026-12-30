@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import FactionsTab from './FactionsTab';
@@ -122,7 +123,7 @@ it('updates member roles, guards sole leader demotion, and surfaces role errors'
       dayActionPending={false}
       dissolveStable={async () => {}}
       setError={setError}
-    />,
+    />, { wrapper: MemoryRouter },
   );
 
   const leaderSelect = screen.getByLabelText('Role for Atlas Stone') as HTMLSelectElement;
@@ -160,7 +161,7 @@ it('removes a member and warns/clears expandedStable when removing from a 2-memb
       dayActionPending={false}
       dissolveStable={async () => {}}
       setError={() => {}}
-    />,
+    />, { wrapper: MemoryRouter },
   );
 
   const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
@@ -219,7 +220,7 @@ it('edits stable details inline and reloads data', async () => {
       dayActionPending={false}
       dissolveStable={async () => {}}
       setError={setError}
-    />,
+    />, { wrapper: MemoryRouter },
   );
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit Faction' }));
@@ -240,4 +241,35 @@ it('edits stable details inline and reloads data', async () => {
   });
   expect(screen.queryByRole('button', { name: 'Save Changes' })).toBeNull();
   expect(setError).not.toHaveBeenCalled();
+});
+
+it('links faction member names to their wrestler pages', () => {
+  render(
+      <FactionsTab
+        worldId="world-1"
+        roster={[]}
+        stables={[{
+          id: 'st-1',
+          name: 'The Wolfpack',
+          alignment: 'heel',
+          heat: 70,
+          prestige: 60,
+          cohesion: 80,
+          members: [{ wrestler_id: 'atlas', wrestler_name: 'Atlas Stone', role: 'leader', loyalty: 90, influence: 80 }],
+        }]}
+        stableMemberMap={{}}
+        expandedStable="st-1"
+        setExpandedStable={() => {}}
+        showStableForm={false}
+        setShowStableForm={() => {}}
+        formData={{}}
+        setFormData={() => {}}
+        loadData={async () => {}}
+        dayActionPending={false}
+        dissolveStable={async () => {}}
+        setError={() => {}}
+      />
+    , { wrapper: MemoryRouter },
+  );
+  expect(screen.getByRole('link', { name: 'Atlas Stone' }).getAttribute('href')).toBe('/wrestlers/atlas');
 });

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type NeedsYou } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { TAB_LABELS, type TabKey } from '../pages/promoterScreens';
-import { Skeleton } from './ui';
+import { SectionHeading, Skeleton } from './ui';
 
 interface NeedsYouPanelProps {
   worldId: string;
@@ -47,9 +47,9 @@ export default function NeedsYouPanel({ worldId, dayKey, onOpen }: NeedsYouPanel
 
   return (
     <section aria-labelledby="needs-you-heading" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4">
-      <h2 id="needs-you-heading" className="text-lg text-white">
+      <SectionHeading variant="display" id="needs-you-heading" className="text-lg text-white">
         What needs you{count > 0 && <span className="ml-2 text-base text-amber-400">{count}</span>}
-      </h2>
+      </SectionHeading>
       {error && <p role="alert" className="mt-2 text-sm text-red-400">Couldn't load what needs you: {error}</p>}
       {!data && !error && <Skeleton lines={3} className="mt-3" label="Loading what needs you" />}
       {data && data.items.length === 0 && (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactElement } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { cleanup, fireEvent, render as bare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type EraRunView, type EraRuns } from '../api/client';
@@ -9,7 +9,7 @@ import EraPanel from './EraPanel';
 const setGame = vi.fn();
 const navigate = vi.fn();
 vi.mock('../context/GameContext', () => ({ useGame: () => ({ setGame }) }));
-vi.mock('react-router-dom', async () => ({ ...await vi.importActual<typeof import('react-router-dom')>('react-router-dom'), useNavigate: () => navigate }));
+vi.mock('react-router', async () => ({ ...await vi.importActual<typeof import('react-router')>('react-router'), useNavigate: () => navigate }));
 const render = (ui: ReactElement) => bare(<MemoryRouter>{ui}</MemoryRouter>);
 
 afterEach(() => {

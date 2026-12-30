@@ -15,6 +15,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import incident_service as incidents
 from game_service import injuries
+from game_service.ticker_query_helpers import get_federation_roster
 from game_service.wrestler_lifecycle_service import recover_injury
 from models.db_models import Base
 from models.game_models import (
@@ -86,6 +87,13 @@ def always(monkeypatch):
     monkeypatch.setattr(incidents, "MAX_CHANCE", 1.0)
 
 
+@pytest.fixture
+def never(monkeypatch):
+    """Prevent new incidents from rolling during stale-cleanup tests."""
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 0.0)
+    monkeypatch.setattr(incidents, "MAX_CHANCE", 0.0)
+
+
 def _w(db):
     return db.get(WorldDB, "w")
 
@@ -118,11 +126,15 @@ def test_the_setting_turns_them_off(db, always):
 
 def test_unhappy_rooms_have_more_trouble(db):
     _roster(db, "home", 4, morale=80)
-    happy = incidents.daily_chance(incidents._roster(db, "home"))
-    for w in incidents._roster(db, "home"):
+    roster = get_federation_roster(
+        db, "home", active_only=True, exclude_loans=True,
+        npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
+    )
+    happy = incidents.daily_chance(roster)
+    for w in roster:
         w.morale = 20
-    assert incidents.daily_chance(incidents._roster(db, "home")) > happy
-    assert incidents.daily_chance(incidents._roster(db, "home")) <= incidents.MAX_CHANCE
+    assert incidents.daily_chance(roster) > happy
+    assert incidents.daily_chance(roster) <= incidents.MAX_CHANCE
 
 
 def test_no_more_than_two_open_at_once(db, always):
@@ -268,7 +280,7 @@ def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
     assert any("nothing done" in line[0] for line in feed.lines)
 
 
-def test_someone_leaving_drops_it(db):
+def test_someone_leaving_drops_it(db, never):
     _roster(db, "home", 3)
     row = _incident(db)
     db.get(ContractDB, "c-home1").status = "released"
@@ -486,4 +498,3 @@ def test_overview_batches_wrestler_and_contract_queries(db):
     # Calling serialize() without preloaded maps still works (fallback path for api_respond_to_incident).
     direct = incidents.serialize(db, db.get(BackstageIncidentDB, open_with_multi.id), TODAY)
     assert direct == open_by_id[open_with_multi.id]
-

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery as render } from '../test/query';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type CareerHubPromoEvent, type CareerHubStoryline } from '../api/client';
 import PromoStudioPanel from './PromoStudioPanel';

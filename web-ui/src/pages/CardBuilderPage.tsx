@@ -4,7 +4,7 @@ import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -23,7 +23,8 @@ import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import RoadAgentsPanel from '../components/RoadAgentsPanel';
-import { Skeleton } from '../components/ui';
+import { PageShell, Skeleton } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface MatchFormatInfo {
   label: string;
@@ -189,6 +190,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const { worldId } = useGame();
 
   const [show, setShow] = useState<CardShow | null>(null);
+  useDocumentTitle('Card Builder', show?.name);
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [joint, setJoint] = useState<JointShowInfo | null>(null);
@@ -590,15 +592,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <Skeleton lines={6} className="mx-auto max-w-3xl" label="Loading the card" />
-      </div>
+      </PageShell>
     );
   }
 
   if (!show) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <div className="max-w-6xl mx-auto">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
@@ -607,7 +609,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             Back to your shows
           </Link>
         </div>
-      </div>
+      </PageShell>
     );
   }
 
@@ -645,38 +647,41 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     setPlannedWinner('');
   };
 
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">
-              Card Builder: {show.name}
-            </h1>
-            <p className="text-sm text-gray-400">
-              {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
-              {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
-              {brandName && ` | ${brandName} brand: its wrestlers and new signings only`}
-            </p>
-          </div>
-          <div className="flex gap-3">
-            {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
-            {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
-              className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
-              {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
-            </button>}
-            <Link
-              to={`/show/${showId}`}
-              className="px-4 py-2 bg-panel border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
-            >
-              View Show
-            </Link>
-            <Link to="/promoter/shows" className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-              Back to your shows
-            </Link>
-          </div>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-6 py-4">
+      <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">
+            Card Builder: {show.name}
+          </h1>
+          <p className="text-sm text-gray-400">
+            {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
+            {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
+            {brandName && ` | ${brandName} brand: its wrestlers and new signings only`}
+          </p>
         </div>
-      </header>
+        <div className="flex gap-3">
+          {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
+          {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
+            className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
+            {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
+          </button>}
+          <Link
+            to={`/show/${showId}`}
+            className="px-4 py-2 bg-panel border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
+          >
+            View Show
+          </Link>
+          <Link to="/promoter/shows" className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            Back to your shows
+          </Link>
+        </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       {presetStatus === 'saved' && (
         <p role="status" className="max-w-6xl mx-auto px-6 mt-4 text-sm text-green-400">
@@ -710,7 +715,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         {/* Current Card */}
         <div>
           <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold text-white">Current Card</h2>
+            <h2 className="heading-display text-lg font-semibold text-white">Current Card</h2>
             {segments.length > 0 && (
               <span data-testid="card-running-time" className="text-sm text-gray-400">
                 Running time {formatClock(runningTime)}
@@ -1345,6 +1350,6 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           </div>
         </div>}
       </div>
-    </div>
+    </PageShell>
   );
 }

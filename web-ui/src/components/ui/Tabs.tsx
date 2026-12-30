@@ -69,11 +69,12 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
 }
 
 /** Props for the panel that belongs to the active tab. */
-export function tabPanelProps(key: string, idPrefix = 'tab') {
+export function tabPanelProps(key: string, idPrefix = 'tab', className?: string) {
   return {
     role: 'tabpanel' as const,
     id: `${idPrefix}-panel-${key}`,
     'aria-labelledby': `${idPrefix}-${key}`,
     tabIndex: 0,
+    className: cx('focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400', className),
   };
 }

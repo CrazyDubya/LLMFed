@@ -1,19 +1,25 @@
-import { useState } from 'react';
+import { SectionHeading } from '../components/ui';
+import { useEffect, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import { Boundary } from '../components/ui';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import FantasyPanel from '../components/FantasyPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
+import LiveActivityStrip from '../components/LiveActivityStrip';
+import NotificationBell from '../components/NotificationBell';
 import SeasonPanel from '../components/SeasonPanel';
 import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 const archivePageSize = 10;
 const archiveButtonClass = 'rounded border border-gray-800 px-3 py-1 text-xs text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -88,15 +94,24 @@ function ShowArchiveList({ worldId, status }: { worldId: string; status: 'comple
 export default function WatchPage() {
   const { worldId } = useParams<{ worldId: string }>();
   const { user } = useAuth();
+  const realtime = useRealtimeOptional();
+  const registerWorldTarget = realtime?.registerWorldTarget;
   const navigate = useNavigate();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
+
+  useEffect(() => {
+    if (!registerWorldTarget || !worldId) return;
+    return registerWorldTarget(worldId);
+  }, [registerWorldTarget, worldId]);
 
   const world = useQuery({
     queryKey: ['watchWorld', worldId],
     queryFn: worldId ? ({ signal }) => api.getWorld(worldId, signal) : skipToken,
     retry: false,
   });
+  const worldName = world.data?.name?.trim();
+  useDocumentTitle(worldName ? `Watch ${worldName}` : 'Watch World');
   const news = useQuery({
     queryKey: ['watchNews', worldId, world.data?.current_game_date],
     queryFn: worldId ? ({ signal }) => api.getNews(worldId, { limit: 15 }, signal) : skipToken,
@@ -119,33 +134,42 @@ export default function WatchPage() {
   if (!worldId) return null;
   const articles = Array.isArray(news.data) ? news.data : [];
 
+  const header = (
+    <header className="px-8 pt-8">
+      <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <p className="text-xs uppercase tracking-wide text-gray-500">Watching</p>
+          <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
+          {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
+        </div>
+          <NotificationBell />
+          <Link to={`/records?world=${encodeURIComponent(worldId)}`} className="px-3 py-1.5 text-amber-300">Record Book</Link>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/setup')}
+            className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm rounded"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={stopWatching}
+            disabled={leaving}
+            className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-red-300 text-sm rounded"
+          >
+            {leaving ? 'Leaving...' : 'Stop watching'}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+
   return (
-    <div className="min-h-screen bg-surface p-8">
+    <PageShell header={header} mainClassName="px-8 pb-8">
       <div className="max-w-4xl mx-auto">
-        <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div>
-            <p className="text-xs uppercase tracking-wide text-gray-500">Watching</p>
-            <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
-            {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => navigate('/setup')}
-              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm rounded"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={stopWatching}
-              disabled={leaving}
-              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-red-300 text-sm rounded"
-            >
-              {leaving ? 'Leaving...' : 'Stop watching'}
-            </button>
-          </div>
-        </header>
+
+        <LiveActivityStrip worldId={worldId} className="mb-6" />
 
         {world.isError && (
           <p role="alert" className="text-red-400 text-sm mb-4">
@@ -155,7 +179,7 @@ export default function WatchPage() {
         {leaveError && <p role="alert" className="text-red-400 text-sm mb-4">{leaveError}</p>}
 
         <section aria-labelledby="watch-show-archive" className="mb-6">
-          <h2 id="watch-show-archive" className="mb-3 text-lg font-semibold text-gray-200">Show archive</h2>
+          <SectionHeading as="h2" variant="display" id="watch-show-archive" className="mb-3 text-lg font-semibold text-gray-200">Show archive</SectionHeading>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <ShowArchiveList key={`completed-${worldId}`} worldId={worldId} status="completed" />
             <ShowArchiveList key={`upcoming-${worldId}`} worldId={worldId} status="upcoming" />
@@ -164,7 +188,7 @@ export default function WatchPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <section className="lg:col-span-2 bg-inset border border-gray-800 rounded-lg p-4">
-            <h2 className="text-sm font-semibold text-gray-300 mb-3">News</h2>
+            <SectionHeading as="h2" variant="display" className="text-sm font-semibold text-gray-300 mb-3">News</SectionHeading>
             {news.isError && <p role="alert" className="text-xs text-red-400">Could not load the news.</p>}
             {!news.isError && articles.length === 0 && (
               <p className="text-xs text-gray-500">{news.isPending ? 'Loading news...' : 'No news yet.'}</p>
@@ -192,6 +216,6 @@ export default function WatchPage() {
           </div>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

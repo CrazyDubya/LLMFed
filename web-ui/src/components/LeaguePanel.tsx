@@ -1,6 +1,8 @@
+import { SectionHeading } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LeagueRules, type LeagueView } from '../api/client';
 import { formatDollars } from '../utils/currency';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import { getErrorMessage } from '../utils/errors';
 import { hostDealLine, rulesLines } from '../utils/league';
 import { Button } from './ui';
@@ -29,6 +31,8 @@ function draftOf(rules: LeagueRules): Draft {
 
 /** League rules in a shared world: the cap, roster limits, the trade deadline, the host veto and the deals log. */
 export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
+  const realtime = useRealtimeOptional();
+  const leagueNonce = realtime?.leagueNonceByWorld[worldId] ?? 0;
   const [league, setLeague] = useState<LeagueView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -41,7 +45,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
       .then(view => { setLeague(view); setError(null); })
       .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err)); });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, leagueNonce]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -85,7 +89,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
   return (
     <section aria-label="League rules" className={panelClass} data-testid="league-panel">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-semibold text-gray-300">League rules</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">League rules</SectionHeading>
         {league.is_host && !editing && (
           <Button size="sm" variant="secondary" onClick={() => setEditing(draftOf(league.rules))}>Change</Button>
         )}
@@ -157,7 +161,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
 
       {league.awaiting_host.length > 0 && (
         <div className="mt-3">
-          <h4 className="text-xs font-semibold text-gray-300">Waiting on you</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-300">Waiting on you</SectionHeading>
           <p className="text-xs text-gray-500">Both promoters said yes. If you say nothing for three days, it goes through.</p>
           <ul className="mt-1 space-y-2">
             {league.awaiting_host.map(deal => (

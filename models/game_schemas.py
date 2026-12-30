@@ -861,6 +861,8 @@ class ChampionshipResponse(BaseModel):
     current_holder2_id: Optional[str] = None
     current_holder_team_id: Optional[str] = None
     current_holder_team_name: Optional[str] = None
+    holder_name: Optional[str] = None
+    holder2_name: Optional[str] = None
     defenses: int
     is_active: bool
     prestige_label: Optional[str] = None
@@ -1025,6 +1027,9 @@ class SegmentUpdateRequest(BaseModel):
     turn_wrestler_id: Optional[str] = None
     turn_alignment: Optional[Literal["face", "heel"]] = None
     angle_kind: Optional[Literal["backstage", "interview", "attack"]] = None
+    partners: Optional[List[str]] = Field(default=None, max_length=5)
+    against: Optional[List[str]] = Field(default=None, max_length=4)
+    ends: Optional[Literal["clean", "brawl"]] = None
     surprise: Optional[bool] = None
     description: Optional[str] = Field(default=None, max_length=300)
     planned_duration_minutes: Optional[int] = Field(default=None, ge=1, le=60)

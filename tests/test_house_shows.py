@@ -117,7 +117,9 @@ def test_a_tv_show_still_settles_feuds_and_moves_the_fans(db, monkeypatch):
 def test_the_card_shows_what_the_house_show_told_you_without_the_money(db):
     from api_gateway.routes.booking_routes import api_get_show_card
     from api_gateway.security import TokenData
+    from models.core_models import WorldSpectatorDB
     world, fed, _title, roster = _world(db)
+    db.add(WorldSpectatorDB(world_id=world.id, user_id="anyone"))
     show = _book(db, world, fed, roster, "house_show")
     simulate_show(db, show, world, _quiet)
     db.flush()

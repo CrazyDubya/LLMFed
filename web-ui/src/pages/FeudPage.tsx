@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type StorylineUpdateRequest } from '../api/client';
 import FeudPlanList from '../components/FeudPlanList';
@@ -8,9 +8,12 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { formatStorylineType } from '../utils/storylines';
 import { useGame } from '../context/GameContext';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import WrestlerLink from '../components/WrestlerLink';
 import StorylineEditForm from '../components/StorylineEditForm';
 import StorylineResolveForm from '../components/StorylineResolveForm';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 const KIND_LABEL: Record<string, string> = {
   start: 'Start',
@@ -25,7 +28,8 @@ const KIND_LABEL: Record<string, string> = {
 export default function FeudPage() {
   const { storylineId } = useParams<{ storylineId: string }>();
   const { playerType, federationId } = useGame();
-  const back = backTarget(playerType);
+  const [searchParams] = useSearchParams();
+  const back = backTarget(playerType, searchParams.get('watch'));
   const queryClient = useQueryClient();
 
   const [editing, setEditing] = useState(false);
@@ -38,6 +42,7 @@ export default function FeudPage() {
     queryFn: ({ signal }) => api.getFeudStory(storylineId!, signal),
     enabled: !!storylineId,
   });
+  useDocumentTitle(story?.name, 'Feud');
 
   const canEdit =
     playerType === 'promoter' &&
@@ -69,12 +74,12 @@ export default function FeudPage() {
     }
   };
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the feud…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the feud…</PageShell>;
   if (error || !story) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Feud not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
 
@@ -87,7 +92,7 @@ export default function FeudPage() {
     }));
 
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-4">
         <Link to={back.to} className="text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         <header>
@@ -201,7 +206,7 @@ export default function FeudPage() {
 
         {story.plan && (
           <section aria-label="The plan" className="space-y-1">
-            <h2 className="text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
             <FeudPlanList plan={story.plan} />
           </section>
         )}
@@ -210,7 +215,12 @@ export default function FeudPage() {
           <section aria-label="Previously on" className="space-y-2">
             {story.packages.map(pkg => (
               <blockquote key={pkg.show_id} className="border-l-2 border-amber-500 pl-3 text-sm text-gray-200">
-                <p className="text-xs text-gray-400 mb-1">Before {pkg.show_name} ({pkg.date})</p>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <p className="text-xs text-gray-400">Before {pkg.show_name} ({pkg.date})</p>
+                  {(pkg.source === 'llm' || pkg.source === 'template') && (
+                    <ProvenanceBadge source={pkg.source} />
+                  )}
+                </div>
                 {pkg.text}
               </blockquote>
             ))}
@@ -235,6 +245,6 @@ export default function FeudPage() {
           </ol>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router';
 import { api, type AdvanceJob, type Meeting, type TurnStatus } from '../api/client';
 import DraftCardPanel from '../components/DraftCardPanel';
+import { PageShell } from '../components/ui';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { getErrorMessage } from '../utils/errors';
 import { TAB_LABELS, tabPath, type TabKey } from './promoterScreens';
 
@@ -18,6 +20,8 @@ export default function MeetingPage() {
   const [job, setJob] = useState<AdvanceJob | null>(null);
   const [error, setError] = useState('');
   const running = job?.status === 'running';
+
+  useDocumentTitle('Monday Meeting', meeting?.federation);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!worldId) return;
@@ -69,8 +73,7 @@ export default function MeetingPage() {
   const last = step >= steps.length;
 
   return (
-    <div className="min-h-screen bg-surface">
-      <main className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+    <PageShell mainClassName="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
         <Link to="/promoter" className="text-sm text-gray-400 hover:text-gray-200">Back to the War Room</Link>
         <header>
           <h1 className="text-2xl font-bold text-amber-400">Monday meeting</h1>
@@ -94,7 +97,7 @@ export default function MeetingPage() {
 
         {current && (
           <section aria-labelledby="step-heading" className="space-y-3 rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 id="step-heading" className="text-lg text-white">{current.title}</h2>
+            <h2 id="step-heading" className="heading-display text-lg text-white">{current.title}</h2>
             <p className="text-xs text-gray-400">{current.about}</p>
             {current.items.length === 0 ? <p className="text-sm text-gray-400">Nothing here this week.</p> : (
               <ul className="divide-y divide-gray-800">
@@ -124,7 +127,7 @@ export default function MeetingPage() {
 
         {meeting && last && (
           <section aria-labelledby="play-heading" className="space-y-3 rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 id="play-heading" className="text-lg text-white">Play the week</h2>
+            <h2 id="play-heading" className="heading-display text-lg text-white">Play the week</h2>
             {running && job ? (
               <p role="status" className="text-sm text-gray-300">
                 <progress className="mr-2 h-2 w-32" value={job.days_done} max={job.days_total} aria-label="The week" />
@@ -146,7 +149,6 @@ export default function MeetingPage() {
         {job && !running && job.status !== 'done' && (
           <p role="alert" className="text-sm text-red-400">{job.error ?? `The week stopped after ${job.days_done} days.`}</p>
         )}
-      </main>
-    </div>
+    </PageShell>
   );
 }

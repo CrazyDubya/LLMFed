@@ -19,7 +19,7 @@ from models.game_models import (
 )
 
 
-def _seed(db, seed=17):
+def _seed(db, seed=17, match_type="singles"):
     world = create_world(db, "Play", world_config={"seed": seed, "intergender": True})
     db.flush()
     feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).all()
@@ -32,7 +32,11 @@ def _seed(db, seed=17):
     db.add(PlayerDB(user_id="u-star", world_id=world.id, player_type="wrestler", wrestler_id=star.id))
     db.add(PlayerDB(user_id="u-other", world_id=world.id, player_type="wrestler", wrestler_id=roster[2].id))
     show = show_service.create_show(db, world.id, home.id, "Friday Fight", game_date=world.current_game_date)
-    seg = show_service.book_match(db, show.id, world.id, [star.id, foe.id])
+    entries = {
+        "tag_team": [star, roster[2], roster[3], foe],
+        "handicap": [foe, star, roster[2]],
+    }.get(match_type, [star, foe])
+    seg = show_service.book_match(db, show.id, world.id, [w.id for w in entries], match_type)
     db.flush()
     match = db.get(MatchDB, seg.match_id)
     return world, home, show, match, star, foe
@@ -68,6 +72,31 @@ def test_the_next_match_shows_the_first_beat_with_odds(db):
     calls = {c["key"]: c for c in v["next"]["calls"]}
     assert calls["lock_up"]["chance"] == 90  # capped
     assert calls["feel_out"]["chance"] is None  # a safe call isn't rolled
+
+
+@pytest.mark.parametrize("match_type,legacy", [("tag_team", False), ("tag_team", True), ("handicap", False)],
+                         ids=["tag", "legacy-tag", "handicap"])
+def test_calls_use_opponents_not_teammates(db, monkeypatch, match_type, legacy):
+    world, fed, _show, match, star, foe = _seed(db, match_type=match_type)
+    _, _, partner, other_foe = intent_service.roster(db, world.id, fed.id)[:4]
+    partner.popularity, foe.popularity, other_foe.popularity = 100, 60, 40
+    if legacy:
+        for position, participant in enumerate(match.participants):
+            participant.team = position
+    _stats(db, star, stamina=50)
+    _stats(db, partner, power=100)
+    _stats(db, foe, power=10)
+    monkeypatch.setattr(play, "_roll", lambda *args: 0.5)
+
+    play.call(db, world, star.id, match.id, "feel_out")
+    state = play.view(db, world, star.id)
+    opponents = [other_foe.name, foe.name] if match_type == "tag_team" else [foe.name]
+    assert state["match"]["opponents"] == opponents
+    assert state["next"]["text"] == f"{foe.name} cuts you off and takes control."
+    assert next(c for c in state["next"]["calls"] if c["key"] == "fight_back")["chance"] == 90
+    beat = play.call(db, world, star.id, match.id, "fight_back").beats[-1]
+    assert beat["success"] is True
+    assert beat["line"] == f"It works, and {foe.name} is reeling."
 
 
 def test_five_calls_and_no_take_backs(db):

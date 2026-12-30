@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { CareerHubResponse, WrestlerGoal } from '../api/client';
 
 const goalLabels = new Map([

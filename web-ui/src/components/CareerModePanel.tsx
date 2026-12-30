@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { SectionHeading } from './ui';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type CareerView } from '../api/client';
 import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { careerLabel, isCareer } from '../utils/career';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface CareerModePanelProps {
   worldId: string;
@@ -17,7 +20,7 @@ const field = 'w-full rounded bg-panel border border-gray-700 px-2 py-1 text-xs 
 
 /** The wrestler's own career moves: character pitch, agent, working hurt, gigs, posts and farewell. */
 export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerModePanelProps) {
-  const [career, setCareer] = useState<CareerView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pitch, setPitch] = useState({ gimmick_name: '', archetype: '', alignment: 'face', pitch: '' });
@@ -25,13 +28,15 @@ export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerM
   const [tour, setTour] = useState(5);
   const [confirmRetire, setConfirmRetire] = useState(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getCareer(worldId, wrestlerId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setCareer(isCareer(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setCareer(null); });
-    return () => controller.abort();
-  }, [worldId, wrestlerId, dayKey]);
+  const queryKey = ['career', worldId, wrestlerId, dayKey ?? null] as const;
+  const { data: career = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getCareer(worldId, wrestlerId, signal);
+      return isCareer(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!career) return null;
   const { wrestler, options } = career;
@@ -41,7 +46,7 @@ export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerM
     setError('');
     try {
       const next = await step();
-      if (isCareer(next)) setCareer(next);
+      if (isCareer(next)) queryClient.setQueryData<CareerView | null>(queryKey, next);
       after?.();
     } catch (e) {
       setError(getErrorMessage(e));
@@ -56,7 +61,7 @@ export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerM
 
   return (
     <section aria-labelledby="career-mode" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="career-mode" className="text-white font-medium">Your career moves</h3>
+      <SectionHeading as="h2" variant="panel" id="career-mode" className="text-white font-medium">Your career moves</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <div className={box}>

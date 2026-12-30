@@ -1,3 +1,4 @@
+import { SectionHeading } from '../components/ui';
 /**
  * ShowsHub - central page listing all shows across the wrestling world.
  *
@@ -6,9 +7,9 @@
  * attendance, and financials.  Looks like a real wrestling results site.
  */
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router';
 import { api, type ShowStatus } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -16,8 +17,11 @@ import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { formatDollars } from '../utils/currency';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { PageShell } from '../components/ui';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -43,6 +47,7 @@ export default function ShowsHubPage() {
 }
 
 function ShowsHub({ worldId }: { worldId: string }) {
+  useDocumentTitle('Shows Hub');
   const queryClient = useQueryClient();
   const { federationId, playerType } = useGame();
   const ownFederation = playerType === 'promoter' ? federationId : null;
@@ -50,6 +55,8 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
   // A promoter starts on their own shows; everyone else's are a pick away.
   const [promotionFilter, setPromotionFilter] = useState(ownFederation ?? '');
   const promotions = useQuery({
@@ -106,7 +113,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
     burst.running = false;
   };
 
-  const { connected, eventLog } = useWorldSocket(worldId, {
+  const { connected, eventStore } = useWorldSocket(worldId, {
     onTick: event => {
       if (event.world_id && event.world_id !== worldId) return;
       void refreshCalendar();
@@ -129,11 +136,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
     },
   });
 
-  return (
-    <div className="min-h-screen bg-surface">
-      {/* Header */}
+  const header = (
       <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">Shows Hub</h1>
             <p className="text-sm text-gray-500">
@@ -144,11 +149,27 @@ function ShowsHub({ worldId }: { worldId: string }) {
               </span>
             </p>
           </div>
-          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-            {back.label}
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link to="/records" className="inline-flex min-h-11 items-center text-sm text-amber-300 hover:text-amber-200 hover:underline">
+              Record Book
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDreaming(true)}
+              className="px-3 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 text-sm rounded transition"
+            >
+              Dream Match
+            </button>
+            <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+              {back.label}
+            </Link>
+          </div>
         </div>
       </header>
+  );
+  return (
+    <PageShell header={header}>
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
 
       <div className="max-w-6xl mx-auto px-6 mt-6">
         <PPVCalendarPanel
@@ -182,7 +203,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                   }`}
                 >
                   {f.charAt(0).toUpperCase() + f.slice(1)}{' '}
-                  {data && <span className="ml-1.5 text-xs opacity-70">
+                  {data && <span className="ml-1.5 text-xs">
                     {`(${data.counts[f]})`}
                   </span>}
                 </button>
@@ -269,7 +290,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             }`}>
                               {show.show_type.toUpperCase()}
                             </span>
-                            <h3 className="font-display text-xl font-normal uppercase tracking-wide text-gray-50 [font-synthesis:none]">{show.name}</h3>
+                            <SectionHeading as="h2" variant="display" className="text-xl tracking-wide text-gray-50">{show.name}</SectionHeading>
                             {show.is_canceled ? (
                               <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
                                 CANCELED
@@ -356,12 +377,12 @@ function ShowsHub({ worldId }: { worldId: string }) {
           </div>
 
           {/* Sidebar */}
-          <div className="space-y-4">
+          <aside aria-label="Show activity" className="space-y-4">
             <SchedulerControls />
-            <LiveFeed events={eventLog} connected={connected} />
-          </div>
+            <LiveFeed eventStore={eventStore} connected={connected} />
+          </aside>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

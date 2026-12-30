@@ -14,7 +14,7 @@ import threading
 import uuid
 import zlib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from itertools import groupby
 from typing import Dict, Any, Iterable, List, Literal, Optional, Tuple
 
@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, defer
 
 from game_service import rng
 from models import ids
+from models.db_models import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +75,6 @@ def _mint_federation_id(orig_id: str, used_ids: set) -> str:
         ):
             return candidate
     return new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -282,7 +279,7 @@ def create_snapshot(
             "tick": getattr(world, "current_tick", 0),
             "description": description,
             "snapshot_type": snapshot_type,
-            "created_at": _utc_now().isoformat(),
+            "created_at": utc_now().isoformat(),
             "table_counts": table_counts,
         }
 

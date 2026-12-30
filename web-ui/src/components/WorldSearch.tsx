@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type SearchKind, type WorldSearch as WorldSearchView } from '../api/client';
 
 const KIND_LABELS: Record<SearchKind, string> = {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import PitchInboxPanel from './PitchInboxPanel';
@@ -16,7 +17,7 @@ const pitch = {
 
 it('shows nothing with no pitches waiting', async () => {
   vi.spyOn(api, 'getPitchInbox').mockResolvedValue({ pitches: [] });
-  const { container } = render(<PitchInboxPanel worldId="x" />);
+  const { container } = renderWithQuery(<PitchInboxPanel worldId="x" />);
   await waitFor(() => expect(api.getPitchInbox).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });
@@ -24,7 +25,7 @@ it('shows nothing with no pitches waiting', async () => {
 it('approves a pitch', async () => {
   vi.spyOn(api, 'getPitchInbox').mockResolvedValue({ pitches: [pitch] });
   const decide = vi.spyOn(api, 'decidePitch').mockResolvedValue({ pitches: [] });
-  render(<PitchInboxPanel worldId="x" />);
+  renderWithQuery(<PitchInboxPanel worldId="x" />);
   expect(await screen.findByText('Only after midnight.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Approve Night Shift' }));
   await waitFor(() => expect(decide).toHaveBeenCalledWith('x', 'p1', true));

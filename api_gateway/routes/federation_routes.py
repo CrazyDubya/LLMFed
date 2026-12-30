@@ -1,15 +1,17 @@
 """Federation routes: federation details, roster, free agents, shows list, championships."""
 
 import logging
-from typing import List, Literal
+from typing import Any, Dict, List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import (
-    can_read_federation, readable_federations, require_federation_read_access, require_world_write_access,
+    can_read_federation, readable_federations, require_federation_read_access,
+    require_world_read_access, require_world_write_access,
 )
 from api_gateway.security import get_current_user, TokenData
 from api_gateway.show_views import show_view
@@ -32,7 +34,7 @@ from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
     ScoutingShortlistEntryDB, WorldDB, WrestlerStatsDB,
 )
-from game_service import lookups, weights
+from game_service import commentary_service, lookups, weights
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
@@ -70,6 +72,7 @@ def api_list_federations(
 ):
     """List all federations in a world. Each one's money only for those who can read it:
     its own promoter, or any player in the world for an AI-run federation."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     feds = get_world_federations(db, world_id)
     readable = readable_federations(db, current_user, world_id, [f.id for f in feds])
     return [_federation_view(f, f.id in readable) for f in feds]
@@ -86,6 +89,7 @@ def api_get_federation(
         fed = get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     return _federation_view(fed, can_read_federation(db, current_user, fed.world_id, fed.id))
 
 
@@ -96,6 +100,11 @@ def api_get_roster(
     db: Session = Depends(get_db_sync),
 ):
     """Get a federation's roster."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     wrestlers = get_roster(db, federation_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
@@ -183,6 +192,7 @@ def api_list_free_agents(
     db: Session = Depends(get_db_sync),
 ):
     """List free agent wrestlers in a world, with what each wants a week."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     return [
         FreeAgentResponse(**WrestlerResponse.model_validate(w).model_dump(), asking_price=asking_price.of(w))
         for w in get_free_agents(db, world_id)
@@ -363,6 +373,11 @@ def api_list_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List federation shows. Booking order puts upcoming, unfinished shows first, soonest first."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     query = db.query(ShowDB).filter(ShowDB.federation_id == federation_id)
     if order == "booking":
         query = query.join(WorldDB, WorldDB.id == ShowDB.world_id)
@@ -404,10 +419,17 @@ def api_list_championships(
 ):
     """List championships for a federation."""
     from models.game_models import TagTeamDB
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     champs = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active,
     ).all()
+    ids = {w for c in champs for w in (c.current_holder_id, c.current_holder2_id) if w}
+    names = {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()} if ids else {}
     team_ids = {c.current_holder_team_id for c in champs if c.current_holder_team_id}
     team_names = (
         {t.id: t.name for t in db.query(TagTeamDB).filter(TagTeamDB.id.in_(team_ids)).all()}
@@ -416,6 +438,7 @@ def api_list_championships(
     out = []
     for c in champs:
         updates = {"weight_limit": weights.limit_text(c.weight_class)}
+        updates.update(holder_name=names.get(c.current_holder_id), holder2_name=names.get(c.current_holder2_id))
         if c.current_holder_team_id:
             updates["current_holder_team_name"] = team_names.get(c.current_holder_team_id)
         out.append(ChampionshipResponse.model_validate(c).model_copy(update=updates))
@@ -431,8 +454,10 @@ def api_championship_history(
 ):
     """List a championship's reigns, newest first."""
     from models.game_models import TagTeamDB
-    if not db.query(ChampionshipDB.id).filter(ChampionshipDB.id == championship_id).first():
+    champ = db.get(ChampionshipDB, championship_id)
+    if champ is None:
         raise HTTPException(status_code=404, detail="Championship not found")
+    require_world_read_access(db, current_user, champ.world_id, allow_spectator=True)
     reigns = (
         db.query(ChampionshipHistoryDB)
         .filter(ChampionshipHistoryDB.championship_id == championship_id)
@@ -469,3 +494,99 @@ def api_championship_history(
         )
         for reign in reigns
     ]
+
+
+# ---------------------------------------------------------------------------
+# Commentary booth
+# ---------------------------------------------------------------------------
+
+class PlayByPlayAnnouncerUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=commentary_service.MAX_ANNOUNCER_NAME_CHARS)
+    style: Literal["measured", "excitable", "old-school"]
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split())
+        if not cleaned:
+            raise ValueError("Play-by-play announcer name cannot be empty")
+        return cleaned
+
+
+class ColorAnnouncerUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=commentary_service.MAX_ANNOUNCER_NAME_CHARS)
+    style: Literal["analytical", "bombastic", "dry"]
+    lean: Literal["heel", "face"]
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split())
+        if not cleaned:
+            raise ValueError("Color announcer name cannot be empty")
+        return cleaned
+
+
+class CommentaryTeamUpdate(BaseModel):
+    pbp: PlayByPlayAnnouncerUpdate
+    color: ColorAnnouncerUpdate
+
+
+@router.get("/federations/{federation_id}/commentary-team")
+def api_get_commentary_team(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Get a federation's commentary booth team and allowed announcer styles."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id)
+    had_team = fed.commentary_team is not None
+    team = commentary_service.team_for_federation(fed)
+    if not had_team:
+        db.commit()
+    return {
+        "federation_id": fed.id,
+        "team": team,
+        "pbp_styles": list(commentary_service.PBP_STYLES),
+        "color_styles": list(commentary_service.COLOR_STYLES),
+        "leans": list(commentary_service.LEANS),
+    }
+
+
+@router.put("/federations/{federation_id}/commentary-team")
+def api_update_commentary_team(
+    federation_id: str,
+    data: CommentaryTeamUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Customize a federation's play-by-play and color commentary booth."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if current_user.role != "admin":
+        require_world_write_access(db, current_user, fed.world_id, fed.id)
+    try:
+        team = commentary_service.update_team(
+            fed,
+            pbp_name=data.pbp.name,
+            pbp_style=data.pbp.style,
+            color_name=data.color.name,
+            color_style=data.color.style,
+            color_lean=data.color.lean,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    db.commit()
+    return {
+        "federation_id": fed.id,
+        "team": team,
+        "pbp_styles": list(commentary_service.PBP_STYLES),
+        "color_styles": list(commentary_service.COLOR_STYLES),
+        "leans": list(commentary_service.LEANS),
+    }

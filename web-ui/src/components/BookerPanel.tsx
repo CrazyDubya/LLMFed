@@ -61,7 +61,7 @@ export default function BookerPanel({ worldId, dayKey, hidden, onCareer }: Props
 
   return (
     <section aria-labelledby="booker-career" className="mb-4 space-y-3 rounded-lg border border-gray-800 bg-panel p-4 text-sm text-gray-300">
-      <h2 id="booker-career" className="font-medium text-white">{job ? `Booker at ${job.promotion}` : 'Between jobs'}</h2>
+      <h2 id="booker-career" className="heading-display font-medium text-white">{job ? `Booker at ${job.promotion}` : 'Between jobs'}</h2>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       {job && <p>The owner is {job.owner}. Confidence {job.confidence} of 100. {money(job.wage)} a week.</p>}
       <p className="text-xs text-gray-400">Your name in the business: {career.name} of 100. Earned so far: {money(career.purse)}.</p>

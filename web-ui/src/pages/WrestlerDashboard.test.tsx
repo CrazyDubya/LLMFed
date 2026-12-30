@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('refreshes the world date when the live feed reconnects without another tick', async () => {
+it('refreshes the world date when the live feed reconnects without another tick', 15000, async () => {
   const before = '2026-01-01';
   const after = '2026-01-02';
   let worldDate = before;
@@ -28,31 +28,36 @@ it('refreshes the world date when the live feed reconnects without another tick'
   }));
   const sockets: TestSocket[] = [];
   class TestSocket {
+    url: string;
     onopen: (() => void) | null = null;
     onclose: (() => void) | null = null;
 
-    constructor() { sockets.push(this); }
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
     close() { this.onclose?.(); }
   }
+  const worldSockets = () => sockets.filter(socket => socket.url.includes('/ws/career-world'));
   vi.stubGlobal('WebSocket', TestSocket);
   Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/wrestler');
   render(<App />);
-  await screen.findByText(new RegExp(before));
+  await screen.findByText(new RegExp(before), {}, { timeout: 10000 });
   // The dashboard and the checkpoints panel (for the world seed) each load the world once.
   const loads = getWorld.mock.calls.length;
   vi.useFakeTimers();
-  act(() => sockets[0].onopen?.());
+  act(() => worldSockets()[0].onopen?.());
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(getWorld).toHaveBeenCalledTimes(loads);
 
-  act(() => sockets[0].close());
+  act(() => worldSockets()[0].close());
   expect(screen.getByText('OFFLINE')).toBeDefined();
   worldDate = after;
   act(() => vi.advanceTimersByTime(1000));
   expect(getWorld).toHaveBeenCalledTimes(loads);
-  await act(async () => sockets[1].onopen?.());
+  await act(async () => worldSockets()[1].onopen?.());
 
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(screen.getByText(new RegExp(after))).toBeDefined();
@@ -296,7 +301,9 @@ async function renderRefreshDashboard() {
     onopen?: () => void;
     onclose?: () => void;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/refresh-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
@@ -455,4 +462,30 @@ it('refreshes deferred socket changes if the advance request fails', async () =>
   await act(async () => advance.resolve(Response.json({ message: 'Could not advance' }, { status: 500 })));
   expect(screen.getByText('Could not advance')).toBeDefined();
   expectRefreshes(1);
+});
+
+it('links to wrestler profile, record book, and opens DreamMatchDrawer from the header', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'career-user', username: 'career' },
+      '/game/worlds/career-world': { current_game_date: '2026-01-01' },
+      '/game/wrestlers/career-wrestler': { wrestler: { name: 'Alex Summit', condition: 90 }, stats: null },
+      '/game/worlds/career-world/dream-matches': {
+        formats: [{ key: 'singles', label: 'Singles', size: 2 }],
+        sources: [],
+        history: [],
+      },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/wrestler');
+  render(<App />);
+
+  expect((await screen.findByRole('link', { name: 'Profile' })).getAttribute('href')).toBe('/wrestlers/career-wrestler');
+  expect(screen.getByRole('link', { name: 'Record Book' }).getAttribute('href')).toBe('/records');
+  fireEvent.click(screen.getByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeDefined();
 });

@@ -1,9 +1,9 @@
 import { useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
 import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { Skeleton } from './ui';
+import { Button, Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
@@ -177,7 +177,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
 
   return (
     <section aria-label="Deals with other promotions" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Deals with other promotions</h2>
+      <h2 className="heading-display font-semibold text-white">Deals with other promotions</h2>
       <p className="mt-1 text-xs text-gray-500">
         Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks, trade wrestlers, or co-promote one of your shows.
         AI promotions answer at once and may bargain. Another player has {data?.limits.respond_days ?? 7} days to
@@ -215,14 +215,14 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
                 <div className="mt-2 flex flex-wrap gap-2">
                   {deal.can_answer && (
                     <>
-                      <button
-                        type="button"
+                      <Button
+                        variant="success"
+                        size="xs"
                         disabled={busy}
                         onClick={() => { void run(() => api.answerDeal(deal.id, 'accept')); }}
-                        className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
                       >
                         Accept
-                      </button>
+                      </Button>
                       <button
                         type="button"
                         disabled={busy}

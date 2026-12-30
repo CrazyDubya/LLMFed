@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type Briefcase, type BriefcaseView } from '../api/client';
 import BriefcasePanel from './BriefcasePanel';
@@ -26,7 +27,7 @@ it('shows the holder and cashes in on a live show', async () => {
   vi.spyOn(api, 'getBriefcase').mockResolvedValue(view());
   const cash = vi.spyOn(api, 'cashInBriefcase').mockResolvedValue(
     view({ briefcases: [{ ...held, status: 'pending', cash_in_show_id: 's1', cash_in_shows: [] }] }));
-  render(<BriefcasePanel federationId="f" />);
+  renderWithQuery(<BriefcasePanel federationId="f" />);
 
   expect((await screen.findByTestId('briefcase-holder')).textContent)
     .toContain("Ada Stone holds the men's briefcase for the Grand Title (champion: Bo Reyes), with 200 days left.");
@@ -41,7 +42,7 @@ it('explains how to put a briefcase on the line and lists past ones', async () =
     briefcases: [], divisions: [{ division: 'men', can_contest: true, blocked_by: null }, { division: 'women', can_contest: true, blocked_by: null }],
     history: [{ ...held, status: 'cashed', outcome: 'won' }],
   }));
-  render(<BriefcasePanel federationId="f" />);
+  renderWithQuery(<BriefcasePanel federationId="f" />);
   expect(await screen.findByText(/Book a ladder match with the briefcase on the line/)).toBeDefined();
   expect(screen.getByText("Ada Stone won the men's briefcase on 2026-03-01 and cashed in and won.")).toBeDefined();
 });

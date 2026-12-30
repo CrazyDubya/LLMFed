@@ -873,4 +873,3 @@ class TestUnifiedTickLoop:
             assert called and set(called) == {expected_booked_only}
             if expected_booked_only:
                 assert not result.interference_occurred
-

@@ -1,4 +1,5 @@
 import type { QuarterHourPoint } from '../api/client';
+import { SectionHeading } from './ui';
 
 const MARK_LABEL = { gained_most: 'Gained most', lost_most: 'Lost most' } as const;
 
@@ -20,7 +21,7 @@ export default function QuarterHourChart({ points }: { points: QuarterHourPoint[
   const floor = Math.max(0, low - (top - low || top * 0.1));
   return (
     <section aria-label="Viewers by segment" className="mt-6 text-left">
-      <h4 className="text-sm font-semibold text-gray-300 mb-3">Viewers by segment</h4>
+      <SectionHeading as="h3" variant="panel" className="text-sm font-semibold text-gray-300 mb-3">Viewers by segment</SectionHeading>
       <ol className="space-y-2">
         {points.map(point => {
           const width = top > floor ? 15 + 85 * (point.viewers - floor) / (top - floor) : 100;

@@ -1,7 +1,8 @@
+import { SectionHeading } from '../../components/ui';
 import { useState } from 'react';
 import { api, type ManagerPromoResult } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, Button, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 const MANAGER_PROMO_TYPES = [
@@ -46,20 +47,20 @@ export default function RelationshipsTab({
     <div className="space-y-6">
       {/* Action buttons */}
       <div className="flex gap-3 justify-end">
-        <button
+        <Button
+          variant="info"
           onClick={() => { setShowManagerForm(!showManagerForm); setShowAssignForm(false); setFormData({}); }}
-          className="px-4 py-2 bg-cyan-700 hover:bg-cyan-600 text-white rounded text-sm"
-        >{showManagerForm ? 'Cancel' : 'Create Manager'}</button>
-        <button
+        >{showManagerForm ? 'Cancel' : 'Create Manager'}</Button>
+        <Button
+          variant="success"
           onClick={() => { setShowAssignForm(!showAssignForm); setShowManagerForm(false); setFormData({}); }}
-          className="px-4 py-2 bg-green-700 hover:bg-green-600 text-white rounded text-sm"
-        >{showAssignForm ? 'Cancel' : 'Assign Manager'}</button>
+        >{showAssignForm ? 'Cancel' : 'Assign Manager'}</Button>
       </div>
 
       {/* Create Manager Form */}
       {showManagerForm && (
         <div className="bg-panel rounded-lg border border-cyan-800/50 p-5">
-          <h3 className="text-cyan-300 font-semibold mb-4">Create New Manager</h3>
+          <SectionHeading as="h2" variant="panel" className="text-cyan-300 font-semibold mb-4">Create New Manager</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label htmlFor="rel-name" className="text-xs text-gray-400 block mb-1">Name</label>
@@ -106,7 +107,8 @@ export default function RelationshipsTab({
               onChange={e => setFormData({ ...formData, mgr_catchphrase: e.target.value })}
             />
           </div>
-          <button
+          <Button
+            variant="info"
             onClick={async () => {
               if (!worldId || !formData.mgr_name) { setError('Name required'); return; }
               try {
@@ -121,15 +123,14 @@ export default function RelationshipsTab({
                 await loadData();
               } catch (err) { setError(getErrorMessage(err)); }
             }}
-            className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-sm font-medium"
-          >Create Manager</button>
+          >Create Manager</Button>
         </div>
       )}
 
       {/* Assign Manager Form */}
       {showAssignForm && (
         <div className="bg-panel rounded-lg border border-green-800/50 p-5">
-          <h3 className="text-green-300 font-semibold mb-4">Assign Manager to Client</h3>
+          <SectionHeading as="h2" variant="panel" className="text-green-300 font-semibold mb-4">Assign Manager to Client</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label htmlFor="rel-manager" className="text-xs text-gray-400 block mb-1">Manager</label>
@@ -171,7 +172,8 @@ export default function RelationshipsTab({
               </select>
             </div>
           </div>
-          <button
+          <Button
+            variant="success"
             onClick={async () => {
               if (!worldId || !formData.assign_mgr || !formData.assign_client) {
                 setError('Select manager and client'); return;
@@ -187,14 +189,13 @@ export default function RelationshipsTab({
                 await loadData();
               } catch (err) { setError(getErrorMessage(err)); }
             }}
-            className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded text-sm font-medium"
-          >Assign</button>
+          >Assign</Button>
         </div>
       )}
 
       {/* Manager/Valet Bonds */}
       <div>
-        <h3 className="text-lg font-semibold text-amber-400 mb-3">Manager &amp; Valet Bonds</h3>
+        <SectionHeading as="h2" variant="panel" className="text-lg font-semibold text-amber-400 mb-3">Manager &amp; Valet Bonds</SectionHeading>
         {managerBonds.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {managerBonds.map((b: any) => {
@@ -330,7 +331,7 @@ export default function RelationshipsTab({
       {/* Managers roster */}
       {managers.length > 0 && (
         <div>
-          <h3 className="text-lg font-semibold text-amber-400 mb-3">Available Managers</h3>
+          <SectionHeading as="h2" variant="panel" className="text-lg font-semibold text-amber-400 mb-3">Available Managers</SectionHeading>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {managers.map((m: any) => (
               <div key={m.id} className="bg-panel rounded-lg border border-gray-800 p-3">

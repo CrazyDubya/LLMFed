@@ -9,29 +9,19 @@ home, then ``completed``. An accepted supershow is ``active`` until its show
 has run and the gate is split, then ``completed``.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import JSON, Column, DateTime, ForeignKey, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["PromoterDealDB", "PromotionPactDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class PromoterDealDB(Base):
     """A deal one promoter offers another."""
     __tablename__ = "promoter_deals"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     kind = Column(String(20), nullable=False)  # loan, trade, supershow
     status = Column(String(20), nullable=False, default="proposed")
@@ -50,8 +40,8 @@ class PromoterDealDB(Base):
     starts_on = Column(String(10), nullable=True)
     ends_on = Column(String(10), nullable=True)
     outcome = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class PromotionPactDB(Base):
@@ -62,7 +52,7 @@ class PromotionPactDB(Base):
     """
     __tablename__ = "promotion_pacts"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     kind = Column(String(12), nullable=False)  # bet, no_poach, dare
     status = Column(String(12), nullable=False, default="proposed", index=True)
@@ -75,4 +65,4 @@ class PromotionPactDB(Base):
     starts_on = Column(String(10), nullable=True)
     ends_on = Column(String(10), nullable=True)
     outcome = Column(Text, nullable=True)  # in words, for both sides
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
