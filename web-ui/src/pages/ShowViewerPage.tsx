@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
-import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, ApiError, type HouseShowReport, type MatchCommentary, type MyStars as Rating, type ShowSummary, type SlotFormat } from '../api/client';
 import GuestBooth from '../components/GuestBooth';
 import MyStars from '../components/MyStars';
 import RadioMode from '../components/RadioMode';
@@ -20,6 +20,7 @@ import { linesBySpot } from '../utils/commentary';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
+import { loadMatch } from '../utils/loadMatch';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
@@ -50,6 +51,7 @@ interface MatchResult {
   crowd_heat: number;
   duration_minutes: number | null;
   is_completed: boolean;
+  my_stars?: Rating | null;
 }
 
 interface PlayByPlaySpot {
@@ -107,13 +109,19 @@ export default function ShowViewerPage() {
   const matchQueries = useQueries({
     queries: matchIds.map(matchId => ({
       queryKey: [...cardQueryKey, 'match', matchId],
-      queryFn: ({ signal }): Promise<MatchResult> => api.getMatch(matchId, signal),
+      queryFn: ({ signal }): Promise<MatchResult> => loadMatch(showId!, matchId, signal),
       retry: false,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     })),
   });
   const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
+  // Keep your new stars with the match, so coming back to the show doesn't bring the old ones.
+  const keepStars = (matchId: string, stars: Rating) => {
+    const queryKey = [...cardQueryKey, 'match', matchId];
+    void queryClient.cancelQueries({ queryKey }).then(() =>
+      queryClient.setQueryData<MatchResult>(queryKey, match => match && { ...match, my_stars: stars }));
+  };
   const hasCompletedMatch = matchQueries.some(q => q.data?.is_completed);
   const { data: audience } = useQuery({
     queryKey: ['federation-audience-current', showData?.world_id, showData?.federation_id],
@@ -360,7 +368,8 @@ export default function ShowViewerPage() {
                           fanMix={fanMix}
                         />
 
-                        <Boundary name="your stars"><MyStars matchId={match.id} /></Boundary>
+                        <Boundary name="your stars"><MyStars matchId={match.id} given={match.my_stars}
+                          onRated={stars => keepStars(match.id, stars)} /></Boundary>
 
                         {/* Play-by-play controls */}
                         <div className="flex gap-2 mt-3">
