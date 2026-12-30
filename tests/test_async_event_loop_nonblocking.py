@@ -3,6 +3,7 @@ and LLMAbstraction.provider does not hold _provider_lock across network I/O.
 """
 
 import asyncio
+import gc
 import http.server
 import json
 import socketserver
@@ -156,6 +157,9 @@ async def isolated_env(tmp_path, monkeypatch):
 
 async def _measure_nonblocking(client: httpx.AsyncClient, action):
     """Run a 10 ms event-loop lag monitor and concurrent GET /health probes during action()."""
+    # Finish collection of earlier fixtures before starting the latency clock.
+    # A full cyclic collection alone can exceed the 100 ms budget on CI.
+    gc.collect()
     stop = asyncio.Event()
     loop_lags_ms = []
     health_latencies_ms = []

@@ -48,7 +48,7 @@ test('promoter dashboard loads /play, /tournaments, and all promoter screens wit
   await expect(page.getByRole('cell', { name: seeded.championship!.name, exact: true })).toBeVisible()
 
   await page.goto('/promoter/storylines')
-  await expect(page.getByRole('heading', { level: 3, name: seeded.storyline!.name, exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: seeded.storyline!.name, exact: true })).toBeVisible()
 
   // /tournaments renders the tournaments hub cleanly.
   await page.goto('/tournaments')
