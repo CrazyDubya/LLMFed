@@ -83,3 +83,14 @@ it('sets a title and a PPV to one brand', async () => {
   fireEvent.change(screen.getByLabelText('Brand for Summer Clash'), { target: { value: 'red' } });
   await waitFor(() => expect(setPpv).toHaveBeenCalledWith('w', 'p1', 'red'));
 });
+
+it('previews the draft in draft week', async () => {
+  vi.spyOn(api, 'getBrands').mockResolvedValue({ ...split, draft_week: {
+    year: 2026, opened: '2026-04-08', draft_day: '2026-04-15', trades: 0,
+    preview: [{ round: 1, pick: 1, brand: 'Raw', wrestler: 'Ace' }, { round: 1, pick: 2, brand: 'Blue', wrestler: 'Bea' }],
+  } });
+  render(<BrandsPanel worldId="w" />);
+  const preview = await screen.findByTestId('draft-preview');
+  expect(preview.textContent).toContain('Round 1, pick 1: Raw takes Ace');
+  expect(preview.textContent).toContain('Round 1, pick 2: Blue takes Bea');
+});

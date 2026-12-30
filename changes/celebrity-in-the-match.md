@@ -1,0 +1,1 @@
+- **A celebrity in the match:** book a famous guest at least two weeks out and they train until the show, then team with a wrestler you book alone in a handicap match. Athletes start ahead and a good trainer helps. A good showing lifts the match and their partner. If they aren't ready, they can embarrass themselves on live TV.

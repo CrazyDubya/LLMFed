@@ -21,6 +21,7 @@ from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import divisions, lookups
 from game_service.lifecycle_constants import (
     INTENT_DENY_MORALE_BASE,
     INTENT_DENY_MORALE_EGO_DIVISOR,
@@ -214,8 +215,7 @@ def _top_title_for(db: Session, world_id: str, federation_id: str,
     for title in titles:
         if title.current_holder_id == wrestler.id:
             continue
-        if title.weight_class and wrestler.weight_class and title.weight_class != wrestler.weight_class \
-                and title.weight_class not in ("open", "any"):
+        if not divisions.fits_title(wrestler, title):
             continue
         return title
     return None
@@ -396,11 +396,11 @@ def _history(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB,
 
 def deny_morale_cost(db: Session, wrestler: GameWrestlerDB) -> int:
     """Morale lost on a denial: a little for everyone, more for big egos and politicians."""
-    backstory = db.query(WrestlerBackstoryDB).filter_by(wrestler_id=wrestler.id).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler.id)
     ego = ((backstory.real_personality or {}).get("ego") if backstory else None)
     if not isinstance(ego, (int, float)):
         ego = 50
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     politics = stats.backstage_politics if stats and stats.backstage_politics is not None else 50
     return (INTENT_DENY_MORALE_BASE
             + int(ego) // INTENT_DENY_MORALE_EGO_DIVISOR
@@ -515,19 +515,17 @@ def evaluate_intent(db: Session, intent: WrestlerIntentDB) -> tuple:
     if intent.source == "player" and intent.intent_type in ("match_request", "challenge"):
         # NPC bookers have always found a spot for a player's match request.
         return "grant", INTENT_GRANT_THRESHOLD, "The booker found a spot on the card"
-    push = db.query(WrestlerPushDB).filter_by(
-        federation_id=intent.federation_id, wrestler_id=wrestler.id,
-    ).first()
+    push = lookups.one(db, WrestlerPushDB, federation_id=intent.federation_id, wrestler_id=wrestler.id)
     tier = push.push_tier if push else "midcard"
     score = INTENT_PUSH_SCORES.get(tier, INTENT_PUSH_SCORES["midcard"])
     score += (wrestler.popularity or 0) // 4
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     politics = stats.backstage_politics if stats and stats.backstage_politics is not None else 50
     score += politics // 10
 
     if intent.intent_type == "title_shot":
         score -= INTENT_TITLE_SHOT_PENALTY
-        vision = db.query(BookingVisionDB).filter_by(federation_id=intent.federation_id).first()
+        vision = lookups.one(db, BookingVisionDB, federation_id=intent.federation_id)
         pipeline = ((vision.title_pipelines or {}) if vision else {}).get(intent.championship_id or "", {})
         if wrestler.id in (pipeline.get("next_challengers") or []):
             score += INTENT_PIPELINE_BONUS

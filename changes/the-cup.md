@@ -1,0 +1,1 @@
+- **The Cup:** once a year every promotion sends two men and two women to one tournament, hosted by a different promotion each time. The draw is on August 31 and the bouts run on Saturday nights in September. Players can pick who they send. Winners gain popularity, and their promotion gains prestige.

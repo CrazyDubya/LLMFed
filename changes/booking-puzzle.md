@@ -1,0 +1,1 @@
+- **Booking puzzle of the day.** Everyone gets the same twelve wrestlers and the same three problems. Book five matches, get a score out of 1,000, and compare with the people in your worlds.

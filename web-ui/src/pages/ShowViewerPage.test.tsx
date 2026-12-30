@@ -294,9 +294,30 @@ it.each([
   expect(getMatch).toHaveBeenCalledTimes(2);
 });
 
+it('reads every match and your stars in one request, and keeps the stars you give', async () => {
+  const stars = (n: number, yours: number | null) => ({ match_id: `match-${n}`, yours, game: 3, average: null, raters: 0 });
+  const paths: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    paths.push(path);
+    if (path === '/game/shows/show-1/card') return Response.json({ show: { name: 'Big Show', is_completed: true }, segments: [segment(1), segment(2)] });
+    if (path === '/game/shows/show-1/results') return Response.json([1, 2].map(n => ({ ...match(n), my_stars: stars(n, n) })));
+    if (path === '/game/matches/match-2/my-stars' && options?.method === 'PUT') return Response.json(stars(2, 4.5));
+    return new Response(null, { status: 404 });
+  }));
+  renderViewer();
+  expect(await screen.findByText('Finish of match 2')).toBeDefined();
+  const picks = () => screen.getAllByLabelText<HTMLSelectElement>('Your stars').map(pick => pick.value);
+  expect(picks()).toEqual(['1', '2']);
+  fireEvent.change(screen.getAllByLabelText('Your stars')[1], { target: { value: '4.5' } });
+  await waitFor(() => expect(picks()).toEqual(['1', '4.5']));
+  expect(paths.filter(path => path.startsWith('/game/matches/'))).toEqual(['/game/matches/match-2/my-stars']);
+  expect(paths.filter(path => path.endsWith('/results'))).toHaveLength(1);
+});
+
 it('requests every match at once and keeps the ones that load', async () => {
   const pending = new Map<string, (response: Response) => void>();
   vi.stubGlobal('fetch', vi.fn((path: string) => {
+    if (path === '/game/shows/show-1/results') return Promise.resolve(new Response(null, { status: 503 })); // so each match is asked for by itself
     if (path === '/game/shows/show-1/card') {
       return Promise.resolve(Response.json({
         show: { name: 'Parallel Show' },
@@ -429,7 +450,7 @@ const booth = {
 };
 
 it('shows the booth calling the highlights, with the finish even when it is not a highlight', async () => {
-  renderWithBooth(booth);
+  renderWithBooth({ ...booth, report: 'Two bruisers left nothing in the locker room.' });
   fireEvent.click(await screen.findByRole('button', { name: 'Highlights' }));
 
   expect(await screen.findByText('What a lariat!')).toBeDefined();
@@ -438,6 +459,7 @@ it('shows the booth calling the highlights, with the finish even when it is not 
   expect(screen.getByText('Rolled up for the win.')).toBeDefined();
   expect(screen.getByText('Lucky.')).toBeDefined();
   expect(screen.getByText('A wins by pinfall.')).toBeDefined();
+  expect(screen.getByText('Two bruisers left nothing in the locker room.')).toBeDefined();
   expect(screen.queryByText('Lock-up in the middle.')).toBeNull();
 });
 

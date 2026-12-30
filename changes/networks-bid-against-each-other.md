@@ -1,0 +1,1 @@
+- **Networks bid against each other:** a promotion with 30 prestige gets two networks at the table and one with 60 gets three, each with its own price and its own view on ratings. Play them off and each has to beat the best offer or leave, but the one in front only puts up with that twice. You can also take less money for an easier ratings floor.

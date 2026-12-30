@@ -1,0 +1,1 @@
+- **A campaign in five chapters.** Pick "The long climb" when you start a world. Each chapter is a scenario with its own goal, and when you win one, most of your reputation, a little money and up to three loyal wrestlers follow you to the next. Lose one and you can try it again.

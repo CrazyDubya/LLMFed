@@ -1,0 +1,1 @@
+- **Sign-in limits:** ten wrong passwords for a name, or twenty wrong sign-up codes, and the next try waits up to 15 minutes; the message says how long. Passwords are checked on threads of their own, so nobody else's pages slow down while people sign in. A production server won't start with an empty or example signing secret.

@@ -1,0 +1,1 @@
+- **Writers' room.** Hire up to three writers with tastes of their own. Each pitches a feud every Monday that you can start or bin, and they quit if you bin, ignore or overwork them.

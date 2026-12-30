@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from core_engine import match_rules, match_story
+from core_engine import match_rules, match_story, referees, size
 
 from core_engine.match_constants import (
     # Momentum thresholds
@@ -27,7 +27,8 @@ from core_engine.match_constants import (
     BOTCH_DIFFICULTY_FACTOR, BOTCH_AERIAL_BONUS, BOTCH_MAX_CHANCE,
     BOTCH_MINOR_THRESHOLD, BOTCH_BAD_THRESHOLD,
     REVERSAL_BASE_CHANCE_DIVISOR, REVERSAL_DAMAGE_MULTIPLIER,
-    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE,
+    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE, BOOKED_INTERFERENCE_CATCH_CHANCE,
+    BOOKED_INTERFERENCE_DAMAGE, BOOKED_INTERFERENCE_MOMENTUM,
     INTERFERENCE_MAX_CHANCE, INTERFERENCE_DAMAGE,
     INTERFERENCE_MOMENTUM_LOSS, INTERFERENCE_MOMENTUM_GAIN,
     NEAR_FALL_CHANCE, NEAR_FALL_HEALTH_THRESHOLD, MULTI_NEAR_FALL_CHANCE,
@@ -101,11 +102,9 @@ class MatchParticipantState:
     charisma_style: str = "humble"  # cocky, humble, intense, funny, mysterious
     hometown_bonus: bool = False  # True if wrestling in home region
     pronouns: str = ""  # "she/her" etc., for the LLM narrative; empty when unknown
-
-
-def _pronoun_note(participants) -> str:
-    known = [f"{p.name} ({p.pronouns})" for p in participants if getattr(p, "pronouns", "")]
-    return ("Pronouns: " + ", ".join(known) + ".\n") if known else ""
+    weight_kg: int = 100
+    height_cm: int = 185
+    moves: list = field(default_factory=list)  # their own set: [(what it's called, which move it is, type), ...]
 
 
 @dataclass
@@ -120,6 +119,7 @@ class MatchSpot:
     was_reversed: bool = False
     reversal_move: Optional[str] = None
     is_finisher: bool = False
+    is_signature: bool = False
     is_near_fall: bool = False
     is_finish: bool = False
     finish_type: Optional[str] = None  # pinfall, submission, count_out, disqualification
@@ -141,6 +141,7 @@ class ManagerContext:
     interference_skill: int = 50
     cunning: int = 50
     specialization: str = "all_around"
+    booked: bool = False  # a run-in the promoter booked (game_service.interference_service): it always happens
 
 
 @dataclass
@@ -186,7 +187,8 @@ class MatchSimulator:
                  stipulation: str = None, managers: List[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
-                 title_prestige: int = None, story_stakes: str = None):
+                 title_prestige: int = None, story_stakes: str = None,
+                 referee_trait: str = None, guest: Optional[Dict[str, Any]] = None):
         self.planned_winner_id = planned_winner_id
         self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
@@ -207,8 +209,12 @@ class MatchSimulator:
         self._trust_penalty = 0.0  # Set by caller from relationship trust_level
         self._teams: Dict[str, Any] = {}
         self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
+        self.referee_trait = referee_trait  # core_engine.referees: strict, lenient, slow_count or None
+        self._ref = referees.multipliers(referee_trait)
+        self.guest = guest  # a celebrity teaming with whoever stands alone in a handicap match
         self._story_cast = None
         self._story_target = None
+        self.size = size.SizeStory()  # who could lift whom (core_engine.size)
 
     def simulate(self, participants: List[MatchParticipantState]) -> MatchResult:
         """Run the full match simulation."""
@@ -227,6 +233,9 @@ class MatchSimulator:
         if self.match_type == "elimination_chamber" and len(participants) >= 3:
             from core_engine import big_matches
             return big_matches.elimination_chamber(self, participants)
+        if self.match_type == "gauntlet" and len(participants) >= 3:
+            from core_engine import big_matches
+            return big_matches.gauntlet(self, participants)
 
         # Detect tag match: 4+ participants with team assignments
         teams = set(p.team for p in participants if p.team is not None)
@@ -280,7 +289,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -361,8 +370,13 @@ class MatchSimulator:
                         )
                         self.spots.append(elim_spot)
 
+            if self.tick > target_length * 0.5:
+                run_in = self._attempt_interference(attacker, defender, booked_only=True)
+                if run_in:
+                    self.spots.append(run_in)
+
             # Near-falls add drama
-            if self.tick > target_length * 0.5 and random.random() < MULTI_NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.5 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -433,7 +447,13 @@ class MatchSimulator:
             self.spots.append(spot)
             self._apply_spot(spot, attacker, defender)
 
-            if not alone_on_offense and len(side) > 1 and random.random() < match_rules.HANDICAP_DOUBLE_TEAM_CHANCE:
+            if self.guest and random.random() < match_rules.GUEST_SPOT_CHANCE:
+                self._guest_spot(alone, partner)
+                alone_on_offense = not self.guest["embarrassed"]
+                continue
+
+            if not self.guest and not alone_on_offense and len(side) > 1 \
+                    and random.random() < match_rules.HANDICAP_DOUBLE_TEAM_CHANCE:
                 helper = side[(legal + 1) % len(side)]
                 alone.health -= match_rules.HANDICAP_DOUBLE_TEAM_DAMAGE
                 self._update_momentum(alone, -NORMAL_HIT_MOMENTUM_LOSS)
@@ -461,7 +481,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -489,6 +509,24 @@ class MatchSimulator:
             duration_ticks=self.tick,
             spots=self.spots,
         )
+
+    def _guest_spot(self, partner: MatchParticipantState, opponent: MatchParticipantState) -> None:
+        """The celebrity gets the tag. It counts as their partner's work, since only wrestlers are on the record."""
+        name = self.guest["name"]
+        if self.guest["embarrassed"]:
+            line = random.choice(match_rules.GUEST_BAD).format(g=name, p=partner.name, o=opponent.name)
+            spot = MatchSpot(tick=self.tick, attacker_id=opponent.wrestler_id, defender_id=partner.wrestler_id,
+                             move_name="Rescue", move_type="brawling", damage=3, description=line,
+                             crowd_reaction="The crowd laughs, and not in a good way.", heat_change=-3)
+            self._apply_spot(spot, opponent, partner)
+        else:
+            line = random.choice(match_rules.GUEST_GOOD).format(g=name, p=partner.name, o=opponent.name)
+            spot = MatchSpot(tick=self.tick, attacker_id=partner.wrestler_id, defender_id=opponent.wrestler_id,
+                             move_name="Celebrity Tag", move_type="brawling", damage=4 + self.guest["skill"] // 20,
+                             description=line, crowd_reaction="Every phone in the building is up!", heat_change=4)
+            self._apply_spot(spot, partner, opponent)
+            partner.stamina = min(100.0, partner.stamina + 4)  # a breather on the apron
+        self.spots.append(spot)
 
     def _simulate_tag_match(self, participants: List[MatchParticipantState]) -> MatchResult:
         """Simulate a tag team match.  Delegates to tag_match_simulator module."""
@@ -561,14 +599,15 @@ class MatchSimulator:
                 move_name=sig_name,
                 move_type=sig_type,
                 damage=damage,
+                is_signature=True,
                 description=f"{attacker.name} hits the {sig_name}! Signature move!",
                 crowd_reaction="The crowd erupts for the signature move!",
                 heat_change=random.randint(3, 6),
             )
 
         # --- Standard move selection ---
-        category = self._pick_move_category(attacker)
-        move_name, base_damage, move_type = random.choice(MOVES[category])
+        move_name, base_move, base_damage, category = self._pick_move(attacker)
+        move_type = category
 
         # Calculate actual damage based on stats
         attack_stat = attacker.stats.get(category, STAT_BASELINE)
@@ -581,6 +620,26 @@ class MatchSimulator:
         # Hometown advantage: small damage boost
         if attacker.hometown_bonus:
             damage = int(damage * HOMETOWN_DAMAGE_MULTIPLIER)
+
+        damage = int(damage * size.reach(attacker, defender, base_move))
+
+        # A lift on someone much heavier can fail, and means more when it finally comes off.
+        lift = self.size.lift(attacker, defender, base_move)
+        if lift == "failed":
+            return MatchSpot(
+                tick=self.tick, attacker_id=defender.wrestler_id, defender_id=attacker.wrestler_id,
+                move_name="Body Press", move_type="power", damage=max(BASE_DAMAGE_MIN, base_damage // 2),
+                was_reversed=True, reversal_move="Body Press",
+                description=size.failed_line(attacker, defender, move_name),
+                crowd_reaction="The crowd gasps at the size difference.", heat_change=1,
+            )
+        if lift == "big":
+            return MatchSpot(
+                tick=self.tick, attacker_id=attacker.wrestler_id, defender_id=defender.wrestler_id,
+                move_name=move_name, move_type=move_type, damage=int(damage * size.BIG_LIFT_DAMAGE) + 1,
+                description=size.lifted_line(attacker, defender, move_name),
+                crowd_reaction="The building shakes! They can't believe it!", heat_change=6,
+            )
 
         # --- BOTCH CHECK: moves can go wrong ---
         is_botch, botch_severity, damage = self._check_botch(
@@ -598,8 +657,7 @@ class MatchSimulator:
 
         if not is_botch and random.random() < reversal_chance:
             was_reversed = True
-            rev_cat = self._pick_move_category(defender)
-            reversal_move, rev_dmg, _ = random.choice(MOVES[rev_cat])
+            reversal_move, _, rev_dmg, _ = self._pick_move(defender)
             damage = int(rev_dmg * REVERSAL_DAMAGE_MULTIPLIER)
 
         # Build description
@@ -789,6 +847,18 @@ class MatchSimulator:
             return random.choice(categories)
         weights = [w / total for w in weights]
         return random.choices(categories, weights=weights, k=1)[0]
+
+    def _pick_move(self, wrestler: MatchParticipantState) -> tuple[str, str, int, str]:
+        """(what it's called, which move it is, base damage, kind): from their own set, or the shared list without one.
+
+        Damage is drawn for the kind of move either way, so no set is stronger than another of the same kinds.
+        """
+        if wrestler.moves:
+            name, base, kind = random.choice(wrestler.moves)
+            return name, base, random.choice(MOVES[kind])[1], kind
+        kind = self._pick_move_category(wrestler)
+        name, damage, _ = random.choice(MOVES[kind])
+        return name, name, damage, kind
 
     def _apply_spot(self, spot: MatchSpot, attacker: MatchParticipantState,
                     defender: MatchParticipantState):
@@ -1015,22 +1085,29 @@ class MatchSimulator:
             description=desc,
         )
 
-    def _attempt_interference(self, attacker: MatchParticipantState,
-                              defender: MatchParticipantState) -> Optional[MatchSpot]:
-        """Check if a manager at ringside interferes."""
+    def _helps(self, mgr: ManagerContext, attacker: MatchParticipantState) -> bool:
+        """A manager works for one client. A booked run-in helps that wrestler's whole side."""
+        if mgr.client_wrestler_id == attacker.wrestler_id:
+            return True
+        side = self._teams.get(attacker.wrestler_id)
+        return mgr.booked and side is not None and side == self._teams.get(mgr.client_wrestler_id)
+
+    def _attempt_interference(self, attacker: MatchParticipantState, defender: MatchParticipantState,
+                              booked_only: bool = False) -> Optional[MatchSpot]:
+        """Check if a manager at ringside interferes, or a booked run-in arrives."""
         if self._interference_happened or not self.managers:
             return None
 
         for mgr in self.managers:
             # Manager only helps their client (the attacker in this context)
-            if mgr.client_wrestler_id != attacker.wrestler_id:
+            if not self._helps(mgr, attacker) or (booked_only and not mgr.booked):
                 continue
 
             # Interference chance based on manager's skill
             base_chance = mgr.interference_skill / 100.0
             cunning_bonus = mgr.cunning / 200.0
             chance = base_chance * 0.4 + cunning_bonus * 0.2 + 0.05
-            chance = min(INTERFERENCE_MAX_CHANCE, chance)
+            chance = 1.0 if mgr.booked else min(INTERFERENCE_MAX_CHANCE, chance)
 
             if random.random() > chance:
                 continue
@@ -1038,10 +1115,12 @@ class MatchSimulator:
             self._interference_happened = True
 
             # Did they get caught?
-            caught = random.random() < INTERFERENCE_CATCH_CHANCE
+            catch = BOOKED_INTERFERENCE_CATCH_CHANCE if mgr.booked else INTERFERENCE_CATCH_CHANCE
+            caught = random.random() < referees.scaled(catch, self._ref["catch"])
             if caught:
                 # DQ finish — defender wins by disqualification
-                if match_rules.allows(self.match_type, "disqualification") and random.random() < INTERFERENCE_DQ_CHANCE:
+                if self.match_type not in match_rules.EVERY_MAN_FOR_HIMSELF \
+                        and match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
                     self._dq_triggered = True
                     desc = random.choice(INTERFERENCE_CAUGHT).format(
                         mgr=mgr.manager_name, attacker=attacker.name,
@@ -1056,6 +1135,17 @@ class MatchSimulator:
                         crowd_reaction="The crowd is furious!",
                         heat_change=-5,
                         description=desc,
+                    )
+                elif mgr.booked:
+                    return MatchSpot(
+                        tick=self.tick, attacker_id=attacker.wrestler_id,
+                        defender_id=defender.wrestler_id,
+                        move_name="Ejected",
+                        move_type="interference", damage=0,
+                        crowd_reaction="The referee throws them out!",
+                        heat_change=2,
+                        description=(f"{mgr.manager_name} runs in to help {attacker.name}, but the referee sees it "
+                                     f"and throws {mgr.manager_name} out of ringside!"),
                     )
                 else:
                     # Caught but only warned/ejected
@@ -1077,14 +1167,20 @@ class MatchSimulator:
                     mgr=mgr.manager_name, attacker=attacker.name,
                     defender=defender.name
                 )
-                defender.health -= INTERFERENCE_DAMAGE
-                self._update_momentum(defender, -INTERFERENCE_MOMENTUM_LOSS)
-                self._update_momentum(attacker, INTERFERENCE_MOMENTUM_GAIN)
+                damage = BOOKED_INTERFERENCE_DAMAGE if mgr.booked else INTERFERENCE_DAMAGE
+                defender.health -= damage
+                self._update_momentum(defender, -(BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                                  else INTERFERENCE_MOMENTUM_LOSS))
+                self._update_momentum(attacker, BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                      else INTERFERENCE_MOMENTUM_GAIN)
+                if mgr.booked:
+                    desc = (f"{mgr.manager_name} runs in behind the referee's back and lays out {defender.name}! "
+                            f"{attacker.name} takes over.")
                 return MatchSpot(
                     tick=self.tick, attacker_id=attacker.wrestler_id,
                     defender_id=defender.wrestler_id,
-                    move_name="Manager Interference",
-                    move_type="interference", damage=INTERFERENCE_DAMAGE,
+                    move_name="Run-in" if mgr.booked else "Manager Interference",
+                    move_type="interference", damage=damage,
                     crowd_reaction="The crowd boos the cheating!",
                     heat_change=-3 if attacker.alignment == "heel" else 2,
                     description=desc,
@@ -1114,7 +1210,8 @@ class MatchSimulator:
         if self._story_cast is None:
             return None
         return match_story.read(self.spots, self._story_cast, winner_id=winner_id, finish_type=finish_type,
-                                interference=self._interference_happened, stakes=self.story_stakes)
+                                interference=self._interference_happened, stakes=self.story_stakes,
+                                big_lift=self.size.big_lifts > 0)
 
     def _calculate_heat(self) -> int:
         """Calculate final crowd heat level.  Delegates to match_rating module."""
@@ -1136,27 +1233,6 @@ class MatchSimulator:
                       HIGHLIGHT_DAMAGE_THRESHOLD or s.is_near_fall or s.is_finisher or s.is_finish]
         narrative_parts = [s.description for s in highlights[-5:]]  # Last 5 highlights
         narrative = " ".join(narrative_parts)
-
-        # LLM-as-journalist: generate a vivid match narrative
-        from game_service import llm_policy
-        if llm_policy.allowed("match_narrative"):
-            try:
-                from game_service.character_agent import generate_match_narrative
-                llm_narrative = generate_match_narrative(
-                    winner_name=attacker.name,
-                    loser_name=defender.name,
-                    finish_type=finish_spot.finish_type or "pinfall",
-                    finish_description=finish_spot.description,
-                    rating=base_rating,
-                    key_spots=narrative_parts,
-                    stipulation=self.stipulation or "",
-                    is_title_match=self.is_title_match,
-                    pronoun_note=_pronoun_note(participants),
-                )
-                if llm_narrative and len(llm_narrative.strip()) > 20:
-                    narrative = llm_narrative
-            except Exception:
-                pass  # Keep template narrative
 
         # Collect botch events for post-match processing
         botch_events = []

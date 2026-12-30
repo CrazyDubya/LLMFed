@@ -138,12 +138,13 @@ def test_the_ladder_winner_gets_the_briefcase(api):
         today = db.get(WorldDB, wid).current_game_date
     assert winner
     body = as_user(OWNER).get(URL.format(fid)).json()
-    case = body["briefcase"]
+    case = body["briefcases"][0]
     assert case["holder_id"] == winner and case["status"] == "held"
     assert case["championship_name"] == "Grand Title" and case["days_left"] == 365
-    assert body["can_contest"] is False and "already" in body["contest_blocked_by"]
+    blocked = [d for d in body["divisions"] if not d["can_contest"]]
+    assert [d["division"] for d in blocked] == [case["division"]] and "already out" in blocked[0]["blocked_by"]
     with sessions.begin() as db:
-        assert briefcase_service.can_contest(db, fid, today) is not None
+        assert briefcase_service.can_contest(db, fid, today, case["division"]) is not None
 
 
 def test_cash_in_lands_right_after_the_champions_match(api):
@@ -160,12 +161,12 @@ def test_cash_in_lands_right_after_the_champions_match(api):
         show_id, champ_id = show.id, champ.id
 
     assert as_user(RIVAL).post(URL.format(fid) + "/cash-in", json={"show_id": show_id}).status_code == 403
-    listed = as_user(OWNER).get(URL.format(fid)).json()["cash_in_shows"]
+    listed = as_user(OWNER).get(URL.format(fid)).json()["briefcases"][0]["cash_in_shows"]
     assert [s["show_id"] for s in listed] == [show_id]
 
     body = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": show_id})
     assert body.status_code == 200, body.text
-    assert body.json()["briefcase"]["status"] == "pending"
+    assert body.json()["briefcases"][0]["status"] == "pending"
     again = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": show_id})
     assert again.status_code == 409
 
@@ -180,7 +181,7 @@ def test_cash_in_lands_right_after_the_champions_match(api):
         assert case.status == "cashed" and case.outcome in ("won", "lost")
         holder_now = db.get(ChampionshipDB, champ_id).current_holder_id
         assert (holder_now == ids[5]) == (case.outcome == "won")
-    assert as_user(OWNER).get(URL.format(fid)).json()["briefcase"] is None
+    assert as_user(OWNER).get(URL.format(fid)).json()["briefcases"] == []
 
 
 def test_live_cash_in_runs_next_and_taking_it_off_the_card_gives_it_back(api):
@@ -279,4 +280,11 @@ def test_an_ai_promotion_puts_a_briefcase_on_its_first_ordinary_ppv(api):
         assert len(ladders) == 1
         count = db.query(MatchParticipantDB).filter_by(match_id=ladders[0].id).count()
         assert briefcase_service.MIN_LADDER_SIZE <= count <= briefcase_service.NPC_LADDER_SIZE
-        assert not briefcase_service.npc_should_contest(db, show, npc, False)
+        people = [db.get(GameWrestlerDB, wid) for wid in roster]
+        first = briefcase_service.division_for([db.get(GameWrestlerDB, p.wrestler_id) for p in
+                                                db.query(MatchParticipantDB).filter_by(match_id=ladders[0].id)])
+        # The other division's comes next, and only once
+        after = briefcase_service.npc_ladder(db, show, npc, people)
+        assert after == [] or briefcase_service.division_for(after) != first
+        show.show_type = "weekly"
+        assert briefcase_service.npc_ladder(db, show, npc, people) == []

@@ -19,11 +19,12 @@ import gzip
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from core_engine import match_rules
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
-from game_service import rng
+from game_service import lookups, rng
+from game_service.snapshot_service import build_wrestler_index
 from models.core_models import SnapshotDB
 from models.game_models import DreamMatchDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
 from models.ids import stable_key
@@ -51,8 +52,8 @@ class DreamMatchError(ValueError):
 # -- where entrants come from ---------------------------------------------------------------
 
 def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
-    return db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
-        PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id).all()
+    return db.query(WorldDB).filter(
+        WorldDB.id.in_(db.query(PlayerDB.world_id).filter(PlayerDB.user_id == user_id))).order_by(WorldDB.name, WorldDB.id).all()
 
 
 def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
@@ -62,8 +63,9 @@ def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
     ids = [w.id for w in worlds]
     snaps: Dict[str, List[SnapshotDB]] = {}
     if ids:
-        from sqlalchemy.orm import defer
-        for snap in db.query(SnapshotDB).options(defer(SnapshotDB.data)).filter(
+        for snap in db.query(SnapshotDB).options(
+            defer(SnapshotDB.data), defer(SnapshotDB.wrestler_index),
+        ).filter(
             SnapshotDB.world_id.in_(ids),
         ).order_by(SnapshotDB.game_date.desc(), SnapshotDB.created_at.desc()):
             snaps.setdefault(snap.world_id, []).append(snap)
@@ -91,15 +93,17 @@ class _Source:
     """The wrestlers of one world or checkpoint, read-only."""
 
     def __init__(self, kind: str, world: WorldDB, label: str, as_of: Optional[str],
-                 snapshot_id: Optional[str] = None, tables: Optional[Dict[str, list]] = None):
+                 snapshot_id: Optional[str] = None,
+                 wrestlers_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+                 stats_by_id: Optional[Dict[str, Dict[str, Any]]] = None):
         self.kind, self.world, self.label, self.as_of = kind, world, label, as_of
-        self.snapshot_id, self._tables = snapshot_id, tables
+        self.snapshot_id = snapshot_id
+        self._wrestlers_by_id, self._stats_by_id = wrestlers_by_id, stats_by_id
 
     def wrestlers(self, db: Session) -> List[Dict[str, Any]]:
-        if self._tables is not None:
-            rows = self._tables.get("game_wrestlers", [])
+        if self._wrestlers_by_id is not None:
             return sorted(({"id": r["id"], "name": r.get("name") or "?", "gender": r.get("gender"),
-                            "is_active": r.get("is_active", True)} for r in rows),
+                            "is_active": r.get("is_active", True)} for r in self._wrestlers_by_id.values()),
                           key=lambda r: (r["name"], r["id"]))
         rows = db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.gender,
                         GameWrestlerDB.is_active).filter(GameWrestlerDB.world_id == self.world.id).order_by(
@@ -108,19 +112,19 @@ class _Source:
 
     def load(self, db: Session, wrestler_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """The wrestler and their stats, as plain dicts."""
-        if self._tables is not None:
-            row = next((r for r in self._tables.get("game_wrestlers", []) if r.get("id") == wrestler_id), None)
-            stats = next((r for r in self._tables.get("wrestler_stats", []) if r.get("wrestler_id") == wrestler_id),
-                         None)
+        if self._wrestlers_by_id is not None:
+            row = self._wrestlers_by_id.get(wrestler_id)
+            stats = self._stats_by_id.get(wrestler_id) if self._stats_by_id is not None else None
         else:
             wrestler = db.get(GameWrestlerDB, wrestler_id)
             row = None
             if wrestler is not None and wrestler.world_id == self.world.id:
                 row = {"id": wrestler.id, "name": wrestler.name, "gender": wrestler.gender,
                        "finisher_name": wrestler.finisher_name, "alignment": wrestler.alignment,
+                       "popularity": wrestler.popularity,
                        "signature_moves": wrestler.signature_moves,
                        "personality_traits": wrestler.personality_traits}
-            stats_row = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+            stats_row = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
             stats = {k: getattr(stats_row, k) for k in STAT_KEYS} if stats_row is not None and row else None
         if row is None:
             raise DreamMatchError(f"That wrestler isn't in {self.label}.")
@@ -135,7 +139,9 @@ def _open(db: Session, user_id: str, source: str) -> _Source:
         world = db.get(WorldDB, ref)
         snapshot = None
     else:
-        snapshot = db.get(SnapshotDB, ref)
+        snapshot = db.query(SnapshotDB).options(defer(SnapshotDB.data)).filter(
+            SnapshotDB.id == ref,
+        ).first()
         world = db.get(WorldDB, snapshot.world_id) if snapshot is not None else None
     allowed = world is not None and db.query(PlayerDB.id).filter(
         PlayerDB.user_id == user_id, PlayerDB.world_id == world.id).first() is not None
@@ -143,12 +149,25 @@ def _open(db: Session, user_id: str, source: str) -> _Source:
         raise LookupError("You can only pick wrestlers from worlds you play in and their checkpoints.")
     if snapshot is None:
         return _Source("world", world, f"{world.name} now", world.current_game_date)
-    try:
-        state = json.loads(gzip.decompress(snapshot.data))
-    except (OSError, ValueError) as e:
-        raise DreamMatchError("That checkpoint couldn't be read.") from e
+    index = snapshot.wrestler_index
+    if isinstance(index, dict) and isinstance(index.get("wrestlers"), dict) and isinstance(index.get("stats"), dict):
+        wrestlers_by_id = index["wrestlers"]
+        stats_by_id = index["stats"]
+    else:
+        try:
+            state = json.loads(gzip.decompress(snapshot.data))
+        except (OSError, ValueError) as e:
+            raise DreamMatchError("That checkpoint couldn't be read.") from e
+        if not isinstance(state, dict):
+            raise DreamMatchError("That checkpoint couldn't be read.")
+        built = build_wrestler_index(state.get("tables") or {})
+        wrestlers_by_id = built["wrestlers"]
+        stats_by_id = built["stats"]
     label = f"{world.name}, checkpoint “{snapshot.name or 'Checkpoint'}”"
-    return _Source("snapshot", world, label, snapshot.game_date, snapshot.id, state.get("tables") or {})
+    return _Source(
+        "snapshot", world, label, snapshot.game_date, snapshot.id,
+        wrestlers_by_id=wrestlers_by_id, stats_by_id=stats_by_id,
+    )
 
 
 def roster(db: Session, user_id: str, source: str) -> Dict[str, Any]:
@@ -194,6 +213,7 @@ def _state(entrant: Dict[str, Any], row: Dict[str, Any], stats: Dict[str, Any]) 
         signature_moves=sigs,
         charisma_style=personality.get("charisma_style", "humble"),
         pronouns=PRONOUNS.get(row.get("gender") or "male", "he/him"),
+        weight_kg=row.get("weight_kg") or 100, height_cm=row.get("height_cm") or 185,
     )
 
 
@@ -207,7 +227,7 @@ def _check(match_type: str, count: int) -> None:
 
 
 def run(db: Session, user_id: str, world_id: str, match_type: str,
-        picks: List[Dict[str, str]]) -> DreamMatchDB:
+        picks: List[Dict[str, str]], position: str = "main_event") -> DreamMatchDB:
     """Run an exhibition. Reads the entrants' worlds and checkpoints; writes only the dream match itself."""
     world = db.get(WorldDB, world_id)
     if world is None:
@@ -228,6 +248,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
             "key": f"e{i + 1}", "base_name": row.get("name") or "?", "source": source,
             "source_name": src.world.name, "label": src.label, "world_id": src.world.id,
             "snapshot_id": src.snapshot_id, "wrestler_id": wrestler_id, "as_of": src.as_of, "team": teams[i],
+            "popularity": row.get("popularity") or 0,
         }
         entrants.append(entrant)
         states_in.append((row, stats))
@@ -240,7 +261,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
     with rng.seeded(rng.world_seed(world), label, world.id):
         stipulation = FORMATS[match_type].get("stipulation")
         engine_type = "singles" if stipulation else match_type
-        result = MatchSimulator(card_position="main_event", match_type=engine_type,
+        result = MatchSimulator(card_position=position, match_type=engine_type,
                                 stipulation=stipulation).simulate(states)
 
     if match_rules.wins_as_side(match_type) and result.winner_id:
@@ -264,6 +285,40 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
     db.add(row)
     db.flush()
     return row
+
+
+# -- a whole card ---------------------------------------------------------------------------
+
+CARD_MIN, CARD_MAX = 3, 8
+STADIUM = 80_000
+
+
+def run_card(db: Session, user_id: str, world_id: str, matches: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """A supercard of dream matches, opener first: each match, the show rating and the house.
+
+    The show is rated the way real ones are: the average of its matches plus
+    the bonus for how the card flows. The crowd is who these names would pull
+    to a stadium, the main event counting for most.
+    """
+    from game_service.show_simulation_service import _calculate_card_psychology_bonus
+
+    if not CARD_MIN <= len(matches) <= CARD_MAX:
+        raise DreamMatchError(f"A supercard has {CARD_MIN} to {CARD_MAX} matches.")
+    everyone = [(p.get("source"), p.get("wrestler_id")) for m in matches for p in m["entrants"]]
+    if len(set(everyone)) != len(everyone):
+        raise DreamMatchError("Nobody works twice on the same card.")
+    last = len(matches) - 1
+    rows = [run(db, user_id, world_id, m["match_type"], m["entrants"], "main_event" if i == last else "midcard")
+            for i, m in enumerate(matches)]
+    ratings = [r.match_rating or 0.0 for r in rows]
+    flow = _calculate_card_psychology_bonus(ratings)
+    pull = [sum(e.get("popularity", 0) for e in r.entrants) / len(r.entrants) for r in rows]
+    draw = 0.6 * pull[-1] + 0.4 * sum(pull[:-1]) / len(pull[:-1])
+    return {
+        "rating": round(max(0.0, min(5.0, sum(ratings) / len(ratings) + flow)), 1), "flow": flow,
+        "crowd": round(STADIUM * min(1.0, 0.05 + 0.95 * (draw / 100) ** 1.5), -2), "stadium": STADIUM,
+        "matches": [serialize(r, spots=False) for r in rows],
+    }
 
 
 # -- reading --------------------------------------------------------------------------------

@@ -1,0 +1,1 @@
+- **Feud of the month**: on the 1st, the world's best rivalry of the month before (its heat plus ten points per star of its matches that month) is named once in the news and in the month's summary, and its wrestlers gain two popularity.

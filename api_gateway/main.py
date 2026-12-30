@@ -10,12 +10,14 @@ from contextlib import asynccontextmanager
 from api_gateway.websocket_hub import websocket_endpoint, start_reaper, stop_reaper, manager
 from api_gateway.routes.metrics_routes import router as metrics_router
 from api_gateway.routes.core_routes import router as core_router
+from api_gateway.routes.mcp_routes import router as mcp_router
 from api_gateway.game_routes import router as game_router
+from api_gateway.web_app import serve_web_app, wants_page, web_page
 from api_gateway.logging_config import setup_logging, logging_middleware
 from api_gateway.error_handlers import register_error_handlers
+from api_gateway.limiter import limiter
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, Request, WebSocket
@@ -34,7 +36,13 @@ _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-from api_gateway.security import TokenData, WS_AUTH_SUBPROTOCOL, get_websocket_user, validate_production_config
+from api_gateway.security import (
+    TokenData,
+    WS_AUTH_SUBPROTOCOL,
+    get_websocket_user,
+    require_websocket_world_access,
+    validate_production_config,
+)
 
 # Setup OpenTelemetry. Spans are printed to the console only when
 # LLMFED_TRACE_CONSOLE is on, so tests and normal runs stay quiet.
@@ -116,8 +124,6 @@ async def lifespan(app: FastAPI):
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-limiter = Limiter(key_func=get_remote_address)
-
 app = FastAPI(
     title="LLMFed API",
     description="""
@@ -199,7 +205,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
     return response
 
 
@@ -214,6 +220,7 @@ register_error_handlers(app)
 app.include_router(game_router)
 app.include_router(core_router)
 app.include_router(metrics_router)
+app.include_router(mcp_router)
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +228,7 @@ app.include_router(metrics_router)
 # ---------------------------------------------------------------------------
 @app.websocket("/ws/{world_id}")
 async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = Depends(get_websocket_user)):
+    await require_websocket_world_access(world_id, user)
     offered = websocket.scope.get("subprotocols", [])
     await websocket_endpoint(
         websocket, world_id, WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None,
@@ -234,7 +242,12 @@ async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = D
 @app.get("/", summary="Root endpoint", tags=["health"])
 @limiter.limit("100/minute")
 def read_root(request: Request):
-    return {"message": "Welcome to the LLMFed API"}
+    page = web_page(request) if wants_page(request) else None
+    return page or {"message": "Welcome to the LLMFed API"}
+
+
+# Anything no route above answers: the built web app, when there is one
+serve_web_app(app)
 
 
 # ---------------------------------------------------------------------------

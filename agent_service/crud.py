@@ -184,10 +184,18 @@ async def create_federation(db: AsyncSession, fed_data: FederationCreateData) ->
         raise
 
 
-async def get_federations(db: AsyncSession, skip: int = 0, limit: int = 100) -> List[FederationDB]:
-    """Fetches all federations with pagination."""
+async def get_federations(
+    db: AsyncSession,
+    skip: int = 0,
+    limit: int = 100,
+    owner_user_id: Optional[str] = None,
+) -> List[FederationDB]:
+    """Fetches federations with optional owner filtering and pagination."""
     try:
-        result = await db.execute(select(FederationDB).offset(skip).limit(limit))
+        stmt = select(FederationDB)
+        if owner_user_id is not None:
+            stmt = stmt.filter(FederationDB.owner_user_id == owner_user_id)
+        result = await db.execute(stmt.offset(skip).limit(limit))
         return result.scalars().all()
     except SQLAlchemyError as e:
         logger.error(f"Database error fetching all federations: {e}")

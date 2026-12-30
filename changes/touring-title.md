@@ -1,0 +1,1 @@
+- **Touring champion.** Share one title with other promotions. Every three weeks the champion visits the next promotion on the tour and defends against its challenger, and the title goes home with whoever wins it.

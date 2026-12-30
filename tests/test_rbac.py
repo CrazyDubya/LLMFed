@@ -1,5 +1,6 @@
 """Tests for RBAC, API key auth, production config validation, and token refresh."""
 
+import hashlib
 import os
 import pytest
 from unittest.mock import patch
@@ -12,6 +13,7 @@ try:
         create_token_pair,
         decode_token,
         generate_api_key,
+        hash_api_key,
         validate_production_config,
         ROLE_HIERARCHY,
         get_password_hash,
@@ -36,7 +38,7 @@ class TestTokenCreation:
         assert data.user_id == "user1"
 
     def test_create_token_pair(self):
-        pair = create_token_pair("user1", "alice", "admin")
+        pair = create_token_pair("user1", "alice", "admin", password_hash="hash")
         assert pair.access_token
         assert pair.refresh_token
         assert pair.token_type == "bearer"
@@ -71,10 +73,13 @@ class TestRoleHierarchy:
 
 @pytest.mark.skipif(not SECURITY_AVAILABLE, reason="security deps unavailable")
 class TestProductionValidation:
-    def test_default_key_in_prod_raises(self):
+    @pytest.mark.parametrize("key", [
+        "dev-secret-key-change-in-production", "change-this-to-a-random-secret-key-in-production", "", "  ",
+    ])
+    def test_default_key_in_prod_raises(self, key):
         with patch.dict(os.environ, {"ENV": "production"}), \
                 patch("api_gateway.security._IS_PRODUCTION", True), \
-                patch("api_gateway.security.SECRET_KEY", "dev-secret-key-change-in-production"):
+                patch("api_gateway.security.SECRET_KEY", key):
             with pytest.raises(RuntimeError, match="FATAL"):
                 validate_production_config()
 
@@ -103,6 +108,16 @@ class TestAPIKeyGeneration:
         # url-safe base64 characters
         allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-=")
         assert all(c in allowed for c in key)
+
+    def test_hash_api_key_returns_sha256_hex_digest(self):
+        key = generate_api_key()
+        digest = hash_api_key(key)
+        assert digest == hashlib.sha256(key.encode("utf-8")).hexdigest()
+        assert len(digest) == 64
+        assert digest == digest.lower()
+        assert digest != key
+        assert hash_api_key(key) == digest
+        assert hash_api_key(generate_api_key()) != digest
 
 
 @pytest.mark.skipif(not SECURITY_AVAILABLE, reason="security deps unavailable")

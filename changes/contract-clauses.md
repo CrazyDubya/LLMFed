@@ -1,0 +1,1 @@
+- **Contract clauses**: renewal offers can include creative control, a title match within 90 days, or no trades; each clause makes the wrestler take 8% less, creative control refuses planned losses, a missed title guarantee costs morale, and no-trade blocks deals.

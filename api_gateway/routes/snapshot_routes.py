@@ -26,11 +26,11 @@ from game_service.snapshot_service import (
     restore_snapshot,
     save_snapshot,
 )
-from game_service import advance_jobs, llm_tape
+from game_service import advance_jobs, ghost_service, llm_tape
 from game_service.rng import MAX_SEED
 from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
-from models.game_models import PlayerDB
+from models.game_models import PlayerDB, WorldDB
 from models.game_schemas import PlayerOptions
 
 logger = logging.getLogger(__name__)
@@ -242,6 +242,8 @@ def api_restore_snapshot(
         elif isinstance(body.role, NewRole):
             branch_role = NewBranchRole(body.role.model_dump(exclude={"mode"}, exclude_none=True))
 
+    if not body.create_new_world:
+        ghost_service.keep(db, db.get(WorldDB, snap.world_id), str(snap.game_date))
     try:
         return restore_snapshot(
             db,

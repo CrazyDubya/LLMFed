@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import (
+    require_federation_write_access,
+    require_world_write_access,
+    require_wrestlers_in_federation,
+)
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     StorylineCreate, StorylineAdvance, StorylineResponse, FeudStoryResponse,
@@ -14,7 +18,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
 )
-from game_service import llm_policy
+from game_service import llm_policy, lookups
 from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
@@ -34,7 +38,9 @@ def _wrestler_names(db: Session, wrestler_ids: List[str]) -> dict:
     return {w.id: w.name for w in rows}
 
 
-def _storyline_response(storyline: StorylineDB, participants: list) -> StorylineResponse:
+def _storyline_response(storyline: StorylineDB, participants: list, today: Optional[str] = None) -> StorylineResponse:
+    from game_service import respect_service
+    offer = respect_service.offer(storyline, today) if today else None
     return StorylineResponse(
         id=storyline.id,
         world_id=storyline.world_id,
@@ -48,6 +54,8 @@ def _storyline_response(storyline: StorylineDB, participants: list) -> Storyline
         end_date=storyline.end_date,
         resolution=storyline.planned_blowoff if storyline.status == "resolved" else None,
         blowoff=(storyline.ai_notes or {}).get("blowoff"),
+        handshake=(storyline.ai_notes or {}).get("handshake"),
+        handshake_until=offer["until"] if offer else None,
         participants=participants,
     )
 
@@ -86,6 +94,13 @@ def api_list_storylines(
     if federation_id:
         query = query.filter(StorylineDB.federation_id == federation_id)
     storylines = query.order_by(StorylineDB.heat.desc()).limit(limit).all()
+    # The world's date only matters for a feud a handshake could still follow; read it only then.
+    today = None
+    if any(sl.status == "resolved" and (sl.ai_notes or {}).get("blowoff") and not (sl.ai_notes or {}).get("handshake")
+           for sl in storylines):
+        from models.game_models import WorldDB
+        world = db.get(WorldDB, world_id)
+        today = world.current_game_date if world else None
 
     storyline_ids = [sl.id for sl in storylines]
     parts_by_storyline: dict = {}
@@ -109,7 +124,7 @@ def api_list_storylines(
             }
             for p in parts_by_storyline.get(sl.id, [])
         ]
-        results.append(_storyline_response(sl, participants))
+        results.append(_storyline_response(sl, participants, today))
     return results
 
 
@@ -121,25 +136,53 @@ def api_create_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Promoter creates a storyline between wrestlers."""
-    from game_service.storyline_service import create_storyline as sl_create
+    from game_service.storyline_service import (
+        create_storyline as sl_create,
+        validate_storyline_wrestler_ids,
+    )
     try:
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
     federation_id = data.federation_id
-    if not federation_id:
+    if not federation_id and data.wrestler_ids:
         contract = db.query(ContractDB).filter_by(
-            wrestler_id=data.wrestler_ids[0], status="active"
+            wrestler_id=data.wrestler_ids[0], world_id=world_id, status="active"
         ).first()
         federation_id = contract.federation_id if contract else None
 
-    require_world_write_access(db, current_user, world_id, federation_id)
+    resolved_federation_id = require_federation_write_access(
+        db, current_user, world_id, federation_id, allow_default=True,
+    )
+
+    try:
+        participant_ids = validate_storyline_wrestler_ids(data.wrestler_ids)
+    except ValueError as e:
+        _handle_value_error(e)
+
+    found_count = db.query(GameWrestlerDB.id).filter(
+        GameWrestlerDB.world_id == world_id,
+        GameWrestlerDB.id.in_(participant_ids),
+    ).count() if participant_ids else 0
+    if found_count != len(participant_ids):
+        raise HTTPException(status_code=400, detail="Wrestler not found in this world")
+
+    require_wrestlers_in_federation(
+        db, current_user, world_id, resolved_federation_id, data.wrestler_ids,
+    )
+
+    from game_service import respect_service
+    if len(data.wrestler_ids) >= 2:
+        truce = respect_service.at_peace(db, data.wrestler_ids[0], data.wrestler_ids[1], world.current_game_date)
+        if truce:
+            raise HTTPException(status_code=409, detail=(
+                f"They shook hands after their last feud; no new feud between them until {truce}."))
 
     try:
         with llm_policy.world_scope(db, world):
             storyline = sl_create(
-                db, world_id, federation_id,
+                db, world_id, resolved_federation_id,
                 wrestler_ids=data.wrestler_ids,
                 storyline_type=data.storyline_type,
                 name=data.name,
@@ -166,10 +209,25 @@ def api_advance_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Advance a storyline's status or boost its heat."""
-    storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
+    storyline = lookups.by_id(db, StorylineDB, storyline_id)
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
-    require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)
+    parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+    if storyline.federation_id:
+        require_federation_write_access(db, current_user, storyline.world_id, storyline.federation_id)
+    elif current_user.role != "admin":
+        caller_fed_id = require_federation_write_access(
+            db, current_user, storyline.world_id, None, allow_default=True,
+        )
+        if not parts:
+            raise HTTPException(
+                status_code=403,
+                detail="Only an admin can modify an unscoped storyline with no participants",
+            )
+        require_wrestlers_in_federation(
+            db, current_user, storyline.world_id, caller_fed_id,
+            [p.wrestler_id for p in parts],
+        )
 
     if data.status and data.status in ("brewing", "active", "climax", "resolved"):
         storyline.status = data.status
@@ -189,3 +247,24 @@ def api_advance_storyline(
         for p in parts
     ]
     return _storyline_response(storyline, participants)
+
+
+@router.post("/federations/{federation_id}/storylines/{storyline_id}/handshake")
+def api_respect_handshake(federation_id: str, storyline_id: str,
+                          current_user: TokenData = Depends(get_current_user),
+                          db: Session = Depends(get_db_sync)):
+    """After a feud's blowoff, the two shake hands: both gain popularity, and no new feud for 60 days."""
+    from game_service import respect_service
+    from game_service.world_service import get_federation
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_write_access(db, current_user, fed.world_id, fed.id)
+    try:
+        result = respect_service.shake(db, fed.id, storyline_id)
+    except respect_service.HandshakeError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return result
