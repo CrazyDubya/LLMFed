@@ -9,7 +9,14 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run --exclude '**/*.test.mjs' && node --test src/api/*.test.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:journey": "playwright test e2e/journey.e2e.ts",
+    "test:e2e:wrestler": "playwright test e2e/wrestler-mode.e2e.ts",
+    "test:e2e:card-builder": "playwright test e2e/card-builder.e2e.ts",
+    "test:e2e:live-shows": "playwright test e2e/live-shows.e2e.ts",
+    "test:e2e:spectator": "playwright test e2e/spectator-mode.e2e.ts",
+    "test:e2e:story-records": "playwright test e2e/story-records.e2e.ts",
+    "test:e2e:promoter": "playwright test e2e/promoter-screens.e2e.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

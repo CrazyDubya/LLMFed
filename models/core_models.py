@@ -27,6 +27,7 @@ class UserDB(Base):
     password_hash = Column(String(255), nullable=False)
     display_name = Column(String(100), nullable=True)
     role = Column(String(20), nullable=False, default="player")
+    # Stores the lowercase 64-character SHA-256 hex digest of the user's API key.
     api_key = Column(String(64), nullable=True, unique=True, index=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=utc_now)
@@ -44,8 +45,8 @@ class PlayerDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     player_type = Column(String(20), nullable=False)  # promoter, wrestler or manager
     # If promoter, links to a federation. If wrestler, links to a wrestler character.
-    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True)
-    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
     manager_id = Column(String, ForeignKey("managers.id"), nullable=True)
     is_active = Column(Boolean, default=True)
     # The world tick this player last caught up to (game_service.away_digest_service).
@@ -183,6 +184,7 @@ class SnapshotDB(Base):
     tick = Column(Integer, nullable=False, default=0)
     size_bytes = Column(Integer, nullable=False, default=0)
     table_counts = Column(JSON, nullable=False, default=dict)
+    wrestler_index = Column(JSON, nullable=True, default=None)
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 
