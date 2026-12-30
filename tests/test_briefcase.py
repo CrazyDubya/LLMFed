@@ -209,7 +209,9 @@ def test_live_cash_in_runs_next_and_taking_it_off_the_card_gives_it_back(api):
         assert case.status == "held" and case.cash_in_match_id is None
 
 
-def test_an_ai_holder_cashes_in_before_the_year_runs_out(api):
+def test_an_ai_holder_cashes_in_before_the_year_runs_out(api, monkeypatch):
+    from core_engine import match_db_integration
+
     as_user, sessions = api
     wid, _ = _world(as_user)
     with sessions.begin() as db:
@@ -224,6 +226,9 @@ def test_an_ai_holder_cashes_in_before_the_year_runs_out(api):
         champ = _title(db, wid, npc.id, a.id)
         today = db.get(WorldDB, wid).current_game_date
         case = _give_briefcase(db, wid, npc.id, holder.id, expires_on=today)  # last day: must cash in
+        # A botch injury in the opener can cancel the follow-up match. Keep the
+        # champion available so this exercises the last-day cash-in rule.
+        monkeypatch.setattr(match_db_integration, "doctor_steps_in", lambda match, wrestler: wrestler.id == a.id)
         case.championship_id = champ.id  # isolate cash-in timing from generated title rankings
         show = _show(db, wid, npc.id, "AI Night")
         show_service.book_match(db, show.id, wid, [a.id, b.id], "singles")
