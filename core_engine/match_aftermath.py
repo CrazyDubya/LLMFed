@@ -292,6 +292,16 @@ def _handle_title_result(db: Session, match: MatchDB,
         else (champ.current_holder_id == winner1_id)
     )
 
+    # A tag champion recorded before co-champions existed has no partner on file; winning
+    # alongside one is a defense, and the partner joins the reign.
+    if champ.is_tag_team and len(old_holder_ids) == 1 and old_holder_ids[0] in winner_ids and winner2_id:
+        is_defense = True
+        champ.current_holder_id, champ.current_holder2_id = winner1_id, winner2_id
+        if active_reign:
+            active_reign.wrestler_id, active_reign.wrestler2_id = winner1_id, winner2_id
+            if matched_team is not None:
+                active_reign.tag_team_id = matched_team.id
+
     if is_defense:
         # Successful title defense
         moved = title_prestige.apply(champ, title_prestige.defense_change(

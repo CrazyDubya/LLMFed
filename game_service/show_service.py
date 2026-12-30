@@ -1526,6 +1526,9 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     if not def1 or not def2 or len({requester.id, partner.id, def1.id, def2.id}) < 4:
                         continue
                     opp_pair = [def1, def2]
+                elif championship.current_holder_id:
+                    # A lone tag champion: don't book the belt without them in the match.
+                    continue
                 else:
                     opp_candidates = [
                         w for w in wrestlers
