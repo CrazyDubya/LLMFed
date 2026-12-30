@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 // The training receipt, not a loading placeholder (which is also a status).
 const trainingReceipt = () => screen.queryAllByRole('status').find(el => !(el.textContent ?? '').startsWith('Loading'));
@@ -13,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('refreshes the world date when the live feed reconnects without another tick', 15000, async () => {
+it('refreshes the world date when the live feed reconnects without another tick', async () => {
   const before = '2026-01-01';
   const after = '2026-01-02';
   let worldDate = before;
@@ -44,7 +47,7 @@ it('refreshes the world date when the live feed reconnects without another tick'
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/wrestler');
   render(<App />);
-  await screen.findByText(new RegExp(before), {}, { timeout: 10000 });
+  await screen.findByText(new RegExp(before));
   // The dashboard and the checkpoints panel (for the world seed) each load the world once.
   const loads = getWorld.mock.calls.length;
   vi.useFakeTimers();

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();

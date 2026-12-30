@@ -343,8 +343,15 @@ def test_show_finances_are_redacted_for_rivals_and_outsiders(show_privacy_world)
         assert host_card["venue_cost"] == 12345.0
         assert host_card["gate_revenue"] == 67890.0
 
-    # Rival promoter in same world and outsider from another world get redacted finances for Host's show,
-    # while non-financial show metadata remains intact.
+    # A non-member cannot see even the show list. Once admitted as a spectator,
+    # they get the same redaction as a rival promoter on each endpoint.
+    from models.game_models import WorldSpectatorDB
+    for path in (f"/worlds/{world_id}/shows", f"/game/federations/{feds[HOST]}/shows",
+                 f"/game/shows/{show_ids['host']}/card"):
+        assert as_user(OUTSIDER).get(path).status_code == 404
+    with sessions.begin() as db:
+        db.add(WorldSpectatorDB(world_id=world_id, user_id=OUTSIDER))
+
     for unauthorized in (GUEST, OUTSIDER):
         for include_counts in (False, True):
             row = world_shows_by_id(unauthorized, include_counts=include_counts)[show_ids["host"]]

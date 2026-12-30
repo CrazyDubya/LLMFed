@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
@@ -71,7 +74,7 @@ function renderCalendar(promoter: boolean) {
 
 it('shows announced PPVs and their inked matchups to a spectator without promoter controls', async () => {
   renderCalendar(false);
-  expect(await screen.findByRole('heading', { name: 'PPV Calendar' }, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'PPV Calendar' })).toBeDefined();
   expect(await screen.findByRole('heading', { name: announced.name })).toBeDefined();
   expect(screen.getByText('Ace Iron vs. Duke Storm')).toBeDefined();
   expect(screen.getByText(announced.scheduled_date)).toBeDefined();
@@ -211,7 +214,7 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
   expect(document.activeElement).toBe(screen.getByRole('link', { name: /Friday Night Live/ }));
   await user.keyboard('{Enter}');
 
-  await screen.findByRole('heading', { level: 1, name: upcoming.name }, { timeout: 5000 });
+  await screen.findByRole('heading', { level: 1, name: upcoming.name });
   expect(window.location.pathname).toBe('/show/friday-night-live');
 });
 

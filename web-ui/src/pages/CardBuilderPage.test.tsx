@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { api } from '../api/client';
+
+// The first visit imports the route chunk before the screen can render.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
@@ -55,7 +58,7 @@ const clickWrestler = (name: string) => fireEvent.click(screen.getByRole('button
 it('previews shared completions, credited wins, draws, other winners, and ratings for singles only', async () => {
   const getHistory = vi.fn(() => Response.json(history));
   renderHistoryBooking('history-world', getHistory);
-  await screen.findByRole('button', { name: /Atlas/ }, { timeout: 5000 });
+  await screen.findByRole('button', { name: /Atlas/ });
   clickWrestler('Atlas');
   expect(getHistory).not.toHaveBeenCalled();
   clickWrestler('Blaze');
@@ -80,7 +83,7 @@ it('previews shared completions, credited wins, draws, other winners, and rating
 
 it('shows an empty history for a fresh pair', async () => {
   renderHistoryBooking('empty-world', () => Response.json({ total_matches: 0 }));
-  await screen.findByRole('button', { name: /Atlas/ }, { timeout: 5000 });
+  await screen.findByRole('button', { name: /Atlas/ });
   clickWrestler('Atlas');
   clickWrestler('Crane');
 
@@ -95,7 +98,7 @@ it.each([
   renderHistoryBooking('slot-history-world', getHistory, [{
     id: 'slot', position: 1, segment_type: 'match', slot: { match_type: slotFormat }, participants: [],
   }]);
-  await screen.findByRole('button', { name: /Atlas/ }, { timeout: 5000 });
+  await screen.findByRole('button', { name: /Atlas/ });
   fireEvent.change(screen.getByDisplayValue('Singles'), { target: { value: standaloneFormat } });
   fireEvent.click(screen.getByRole('button', { name: 'Fill Slot' }));
   clickWrestler('Atlas');
@@ -117,7 +120,7 @@ it('does not show an old pair’s history when its request resolves after the se
     path.endsWith('b=b') ? old : Response.json({ total_matches: 0 })
   ));
   const fetchMock = renderHistoryBooking('race-world', getHistory);
-  await screen.findByRole('button', { name: /Atlas/ }, { timeout: 5000 });
+  await screen.findByRole('button', { name: /Atlas/ });
   clickWrestler('Atlas');
   clickWrestler('Blaze');
   await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(1));
@@ -139,7 +142,7 @@ it('can retry just the failed history request without disabling match booking', 
     .mockImplementationOnce(() => Response.json({ message: 'Unavailable' }, { status: 503 }))
     .mockImplementationOnce(() => Response.json(history));
   renderHistoryBooking('retry-world', getHistory);
-  await screen.findByRole('button', { name: /Atlas/ }, { timeout: 5000 });
+  await screen.findByRole('button', { name: /Atlas/ });
   clickWrestler('Atlas');
   clickWrestler('Blaze');
 
@@ -316,7 +319,7 @@ it('sends a booking bookmark without an active world to the saved-game Continue'
   window.history.replaceState(null, '', '/show/show/book');
   render(<App />);
 
-  expect(await screen.findByRole('button', { name: 'Continue' }, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeDefined();
   expect(window.location.pathname).toBe('/setup');
   expect(fetchMock.mock.calls.some(([path]) => path.startsWith('/game/shows/'))).toBe(false);
 });
