@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type CareerSoFar as Career } from '../api/client';
+import ProvenanceBadge from './ProvenanceBadge';
 
 function recordText({ wins, losses, draws }: Career['record']) {
   return draws ? `${wins}-${losses}-${draws}` : `${wins}-${losses}`;
@@ -48,7 +49,10 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
                   <ul className="space-y-2">
                     {career.years.map(year => (
                       <li key={year.id} className="rounded bg-surface px-4 py-3 text-sm">
-                        <span className="font-semibold text-gray-200">{year.label}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-gray-200">{year.label}</span>
+                          <ProvenanceBadge source={year.source} />
+                        </div>
                         <p className="mt-1 text-gray-300">{year.summary}</p>
                       </li>
                     ))}
@@ -61,7 +65,10 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
                   <ul className="space-y-2">
                     {career.months.map(m => (
                       <li key={m.id} className="border-l-2 border-amber-700/60 pl-3 text-sm">
-                        <span className="text-xs text-gray-500">{m.label}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs text-gray-500">{m.label}</span>
+                          <ProvenanceBadge source={m.source} />
+                        </div>
                         <p className="text-gray-300">{m.summary}</p>
                       </li>
                     ))}

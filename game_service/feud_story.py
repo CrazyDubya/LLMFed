@@ -30,7 +30,7 @@ SETTING = "hype_packages"
 LEAD_DAYS = 3  # packages are written this many days before the PPV, or on the day
 MAX_BEATS = 60
 MAX_PACKAGE_WORDS = 120
-LOG_KINDS = ("storyline", "storyline_blowoff", "angle_attack", "angle_backstage", "angle_interview")
+LOG_KINDS = ("storyline", "storyline_blowoff", "storyline_resolved", "angle_attack", "angle_backstage", "angle_interview")
 FEUD_STATUSES = ("brewing", "active", "climax")
 
 
@@ -101,7 +101,9 @@ def beats(db: Session, storyline: StorylineDB) -> List[dict]:
     for row in logs:
         if storyline.id not in (row.involved_entities or []):
             continue
-        kind = {"storyline_blowoff": "end", "storyline": "turn"}.get(row.event_type, "angle")
+        kind = {"storyline_blowoff": "end", "storyline_resolved": "end", "storyline": "turn"}.get(
+            row.event_type, "angle"
+        )
         out.append({"date": row.game_date, "kind": kind, "text": row.description})
 
     if storyline.status == "resolved" and not any(b["kind"] == "end" for b in out):
@@ -131,12 +133,32 @@ def story(db: Session, storyline: StorylineDB) -> dict:
     people = sides(db, storyline)
     beat_list = beats(db, storyline)
     packages = (storyline.ai_notes or {}).get("packages") or {}
+    ordered_parts = sorted(storyline.participants, key=lambda p: (p.role != "protagonist", p.id or 0))
+    wrestler_ids = [p.wrestler_id for p in ordered_parts]
+    wrestler_names = {
+        w.id: w.name
+        for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(wrestler_ids))).all()
+    } if wrestler_ids else {}
+    participants = [
+        {
+            "wrestler_id": p.wrestler_id,
+            "wrestler_name": wrestler_names.get(p.wrestler_id, "Unknown"),
+            "role": p.role,
+        }
+        for p in ordered_parts
+    ]
     return {
-        "storyline_id": storyline.id, "name": storyline.name, "status": storyline.status,
+        "storyline_id": storyline.id, "world_id": storyline.world_id,
+        "name": storyline.name, "status": storyline.status,
         "heat": storyline.heat, "storyline_type": storyline.storyline_type,
-        "federation_id": storyline.federation_id, "start_date": storyline.start_date,
+        "federation_id": storyline.federation_id,
+        "description": storyline.description,
+        "planned_blowoff": storyline.planned_blowoff,
+        "resolution": storyline.planned_blowoff if storyline.status == "resolved" else None,
+        "start_date": storyline.start_date,
         "end_date": storyline.end_date,
         "sides": [{"wrestler_id": w.id, "name": w.name} for w in people],
+        "participants": participants,
         "record": record(beat_list, people),
         "beats": [{k: v for k, v in beat.items() if k != "winner_id"} for beat in beat_list],
         "packages": [{"show_id": show_id, **pkg} for show_id, pkg in sorted(
@@ -182,9 +204,9 @@ def _prompt(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], 
             "wrestling TV narrator. Don't name real people, companies or events. Plain text, no title.")
 
 
-def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional[dict]:
+def write_package(db: Session, storyline: StorylineDB, show: ShowDB, *, commit: bool = False) -> Optional[dict]:
     """Write (or return the stored) package for this feud before this show."""
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     notes = dict(storyline.ai_notes or {})
     packages = dict(notes.get("packages") or {})
@@ -196,7 +218,7 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
     beat_list = beats(db, storyline)
     text, source = template(storyline, show, people, beat_list), "template"
     if llm_policy.allowed(LLM_FEATURE):
-        reply = (character_agent._llm_call(
+        reply = (llm_client.llm_call(
             "You write short, vivid 'previously on' recaps for a pro wrestling TV show, in kayfabe.",
             _prompt(storyline, show, people, beat_list), fallback="", temperature=0.8, max_tokens=300,
             feature=LLM_FEATURE,
@@ -208,6 +230,8 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
     notes["packages"] = packages
     storyline.ai_notes = notes
     db.flush()
+    if commit:
+        db.commit()
     return package
 
 
@@ -246,7 +270,7 @@ def packages_for(db: Session, show: ShowDB) -> List[dict]:
     return out
 
 
-def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str, *, commit: bool = False) -> List[str]:
     """Write packages for pay-per-views coming up in the next few days."""
     if not enabled(world):
         return []
@@ -260,7 +284,7 @@ def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
         for feud in feuds_on_card(db, show):
             if show.id in ((feud.ai_notes or {}).get("packages") or {}):
                 continue
-            if write_package(db, feud, show):
+            if write_package(db, feud, show, commit=commit):
                 fed = db.get(GameFederationDB, show.federation_id)
                 lines.append(f"[HYPE] {fed.short_name or fed.name if fed else ''} {show.name}: "
                              f"'previously on' package for {feud.name} is ready.".replace("  ", " "))

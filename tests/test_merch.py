@@ -1,9 +1,11 @@
 """Merch follows stars: who sells, who gets paid, and what it does backstage."""
 
+from contextlib import contextmanager
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -215,3 +217,138 @@ def test_a_played_show_pays_the_roster_out_of_the_promotions_take(db):
     assert sum(r.cut for r in rows) == pytest.approx(impact["merch_paid_to_talent"], abs=0.1)
     worked = {r.wrestler_id for r in rows if r.shows}
     assert worked == {roster[0].id, roster[1].id}
+
+
+# -- query-count regressions ------------------------------------------------
+
+@contextmanager
+def _capture_sql(db):
+    statements = []
+
+    def _listener(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _listener)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _listener)
+
+
+def _select_count(statements):
+    return sum(1 for stmt in statements if stmt.lstrip().upper().startswith("SELECT"))
+
+
+def _seeded_roster(roster_size: int):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    world = WorldDB(id="w1", name="W", current_game_date="2026-03-10", current_tick=5)
+    fed = GameFederationDB(id="f1", world_id="w1", name="Fed", short_name="FED", is_npc=True,
+                           prestige=50, budget=100_000, is_active=True)
+    session.add_all([world, fed])
+    for i in range(roster_size):
+        wid = f"w_{i:02d}"
+        repackaged = i % 2 == 0
+        session.add(GameWrestlerDB(
+            id=wid, world_id="w1", name=f"Wrestler {i}", popularity=70, alignment="face",
+            morale=60, is_active=True, gimmick_changes=1 if repackaged else 0,
+        ))
+        session.add(ContractDB(
+            world_id="w1", federation_id="f1", wrestler_id=wid, start_date="2026-01-01",
+            end_date="2026-06-01", salary_weekly=2000, merchandise_split=0.1,
+        ))
+        if repackaged:
+            session.add(GimmickHistoryDB(
+                wrestler_id=wid, gimmick_name=f"Gim {i}",
+                start_date="2026-02-20" if i % 4 == 0 else "2025-01-01",
+                is_active=True,
+            ))
+    session.add(ChampionshipDB(world_id="w1", federation_id="f1", name="World",
+                               current_holder_id="w_00", is_active=True))
+    session.flush()
+    return engine, session, fed
+
+
+def test_after_show_uses_constant_select_queries_as_roster_grows():
+    counts = {}
+    for size in (5, 25):
+        engine, session, fed = _seeded_roster(size)
+        try:
+            with _capture_sql(session) as first_sql:
+                merch.after_show(session, fed, "2026-03-10", 1000.0, worked_ids=["w_00", "w_01"])
+            with _capture_sql(session) as second_sql:
+                merch.after_show(session, fed, "2026-03-17", 1000.0, worked_ids=["w_00", "w_01"])
+            counts[size] = (_select_count(first_sql), _select_count(second_sql))
+            rows = {r.wrestler_id: r for r in session.query(MerchSalesDB).all()}
+            assert len(rows) == size
+            # w_04 has a fresh repackaged gimmick (2026-02-20); w_02 has a stale one (2025-01-01)
+            assert rows["w_04"].revenue > rows["w_02"].revenue
+        finally:
+            session.close()
+            engine.dispose()
+
+    assert counts[5] == counts[25]
+    assert counts[25] == (4, 4)
+
+
+def test_after_show_skips_gimmick_query_and_ignores_invalid_start_dates(db):
+    _, fed = _world(db, wrestlers=(("a", 70, "face"), ("b", 70, "face"), ("c", 70, "face")))
+    db.flush()
+
+    # No wrestler has gimmick_changes > 0 -> skips GimmickHistoryDB query entirely (3 SELECTs)
+    with _capture_sql(db) as sql_no_gimmick:
+        merch.after_show(db, fed, "2026-03-10", 900.0, worked_ids=[])
+    assert _select_count(sql_no_gimmick) == 3
+    assert not any("gimmick_history" in stmt.lower() for stmt in sql_no_gimmick)
+
+    # Empty or invalid game_date skips GimmickHistoryDB query
+    a = db.get(GameWrestlerDB, "a")
+    b = db.get(GameWrestlerDB, "b")
+    c = db.get(GameWrestlerDB, "c")
+    a.gimmick_changes = 1
+    b.gimmick_changes = 1
+    c.gimmick_changes = 1
+    db.add_all([
+        GimmickHistoryDB(wrestler_id="a", gimmick_name="Fresh", start_date="2026-02-20", is_active=True),
+        GimmickHistoryDB(wrestler_id="b", gimmick_name="NullDate", start_date=None, is_active=True),
+        GimmickHistoryDB(wrestler_id="c", gimmick_name="BadDate", start_date="not-a-date", is_active=True),
+    ])
+    db.flush()
+
+    with _capture_sql(db) as sql_invalid_date:
+        assert merch._fresh_wrestler_ids(db, [a, b, c], "") == set()
+        assert merch._fresh_wrestler_ids(db, [a, b, c], "bad-date") == set()
+    assert _select_count(sql_invalid_date) == 0
+
+    # Valid game_date: only 'a' gets fresh boost; NULL and unparseable start_dates are ignored
+    merch.after_show(db, fed, "2026-03-17", 900.0, worked_ids=[])
+    rows = {r.wrestler_id: r for r in db.query(MerchSalesDB).filter_by(month="2026-03").all()}
+    assert rows["a"].revenue > rows["b"].revenue == pytest.approx(rows["c"].revenue, abs=0.01)
+
+
+def test_report_runs_at_most_two_select_queries(db):
+    _, fed = _world(db)
+    db.flush()
+
+    # Empty sales: only 1 SELECT (merch_sales), no wrestler name lookup
+    with _capture_sql(db) as empty_sql:
+        empty_rep = merch.report(db, fed, "2026-03-20")
+    assert _select_count(empty_sql) == 1
+    assert empty_rep["top_sellers"] == []
+    assert empty_rep["this_month"] == {"revenue": 0, "paid_to_talent": 0}
+
+    # Multi-month sales: at most 2 SELECTs (merch_sales + game_wrestlers)
+    merch.after_show(db, fed, "2026-01-20", 1000.0, worked_ids=[])
+    merch.after_show(db, fed, "2026-02-15", 1000.0, worked_ids=[])
+    merch.after_show(db, fed, "2026-03-10", 1000.0, worked_ids=["mid"])
+    db.flush()
+
+    with _capture_sql(db) as rep_sql:
+        rep = merch.report(db, fed, "2026-03-20")
+    assert _select_count(rep_sql) <= 2
+    assert rep["this_month"]["revenue"] == pytest.approx(1000.0, abs=0.1)
+    assert rep["this_month"]["paid_to_talent"] == pytest.approx(100.0, abs=0.1)
+    assert len(rep["top_sellers"]) == 3
+    assert sum(t["revenue"] for t in rep["top_sellers"]) == pytest.approx(3000.0, abs=0.2)

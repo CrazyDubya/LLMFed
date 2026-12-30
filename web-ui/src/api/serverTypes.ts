@@ -154,6 +154,12 @@ export interface AudienceShow {
   audience_impact: AudienceImpact | null;
 }
 
+export interface AwardTitle {
+  wrestler_id?: string | null;
+  wrestler2_id?: string | null;
+  tag_team_id?: string | null;
+}
+
 export interface AwayDigestResponse {
   world_id: string;
   days_away: number;
@@ -246,6 +252,71 @@ export interface CardReorderRequest {
   segment_order: string[];
 }
 
+export interface CareerHubChampionship {
+  id: string;
+  name: string;
+  prestige?: number;
+  defenses?: number;
+}
+
+export interface CareerHubContract {
+  id: string;
+  status: string;
+  salary_weekly: number;
+  start_date: string;
+  end_date?: string | null;
+  is_exclusive?: boolean;
+}
+
+export interface CareerHubFederation {
+  id: string;
+  name: string;
+  short_name?: string | null;
+  prestige?: number;
+}
+
+export interface CareerHubPromoEvent {
+  id: number;
+  game_date: string;
+  description: string;
+}
+
+export interface CareerHubResponse {
+  wrestler_id: string;
+  federation?: CareerHubFederation | null;
+  contract?: CareerHubContract | null;
+  championships?: CareerHubChampionship[];
+  win_loss?: Record<string, number>;
+  active_storylines?: CareerHubStoryline[];
+  upcoming_shows?: CareerHubShow[];
+  recent_promos?: CareerHubPromoEvent[];
+}
+
+export interface CareerHubRival {
+  id: string;
+  name: string;
+}
+
+export interface CareerHubShow {
+  id: string;
+  name: string;
+  show_type?: string;
+  game_date: string;
+  venue?: string | null;
+  is_booked?: boolean;
+  match_id?: string | null;
+  opponents?: string[];
+}
+
+export interface CareerHubStoryline {
+  id: string;
+  name: string;
+  storyline_type?: string;
+  status?: string;
+  heat?: number;
+  rivals?: CareerHubRival[];
+}
+
 export interface CashIn {
   show_id: string;
   briefcase_id?: string | null;
@@ -270,6 +341,10 @@ export interface ChampionshipReignResponse {
   id: number;
   wrestler_id: string;
   wrestler_name: string | null;
+  wrestler2_id?: string | null;
+  wrestler2_name?: string | null;
+  tag_team_id?: string | null;
+  tag_team_name?: string | null;
   reign_start: string;
   reign_end: string | null;
   defenses: number;
@@ -288,6 +363,9 @@ export interface ChampionshipResponse {
   is_tag_team: boolean;
   division?: string;
   current_holder_id: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
+  current_holder_team_name?: string | null;
   defenses: number;
   is_active: boolean;
   prestige_label?: string | null;
@@ -313,6 +391,13 @@ export interface Company {
 
 export interface ContestStart {
   title?: string;
+}
+
+export interface CreateTagTeamRequest {
+  name: string;
+  wrestler1_id: string;
+  wrestler2_id: string;
+  team_finisher_name?: string | null;
 }
 
 export interface CrowdMemoryResponse {
@@ -383,7 +468,7 @@ export interface DraftOrders {
 }
 
 export interface DraftSegment {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   participant_ids?: string[];
   match_type?: string | null;
   stipulation?: string | null;
@@ -393,6 +478,9 @@ export interface DraftSegment {
   planned_finish?: string | null;
   request_id?: string | null;
   wrestler_id?: string | null;
+  angle_kind?: 'backstage' | 'interview' | 'attack' | null;
+  target_wrestler_id?: string | null;
+  surprise?: boolean;
 }
 
 export interface DreamMatchRequest {
@@ -509,17 +597,24 @@ export interface FeudSide {
 
 export interface FeudStoryResponse {
   storyline_id: string;
+  world_id?: string | null;
   name: string;
   status: string;
   heat: number;
   storyline_type: string;
   federation_id?: string | null;
+  description?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   sides: FeudSide[];
+  participants?: (Record<string, unknown>)[];
   record: Record<string, number>;
   beats: FeudBeat[];
   packages?: FeudPackage[];
+  can_edit?: boolean;
+  plan?: Record<string, unknown> | null;
 }
 
 export interface ForSale {
@@ -1350,6 +1445,25 @@ export interface ScoutingShortlistResponse {
   report?: Record<string, unknown> | null;
 }
 
+export interface SegmentUpdateRequest {
+  participant_ids?: string[] | null;
+  match_type?: MatchType | null;
+  stipulation?: string | null;
+  is_title_match?: boolean | null;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
+  wrestler_id?: string | null;
+  target_wrestler_id?: string | null;
+  promo_type?: string | null;
+  turn_wrestler_id?: string | null;
+  turn_alignment?: 'face' | 'heel' | null;
+  angle_kind?: 'backstage' | 'interview' | 'attack' | null;
+  surprise?: boolean | null;
+  description?: string | null;
+  planned_duration_minutes?: number | null;
+}
+
 export interface SelfRole {
   mode?: 'self';
 }
@@ -1456,6 +1570,12 @@ export interface ShowSegmentResponse {
   surprise_type?: string | null;
   surprise_leaked?: boolean | null;
   surprise_pop?: number | null;
+  match_type?: string | null;
+  stipulation?: string | null;
+  is_title_match?: boolean | null;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
 }
 
 export interface SlotFormat {
@@ -1599,6 +1719,12 @@ export interface StartFeud {
 export interface StorylineAdvance {
   status?: string | null;
   heat_boost?: number;
+  name?: string | null;
+  description?: string | null;
+  storyline_type?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
+  participants?: (StorylineParticipantUpdate | string)[] | null;
 }
 
 export interface StorylineCreate {
@@ -1607,6 +1733,11 @@ export interface StorylineCreate {
   name?: string | null;
   description?: string | null;
   federation_id?: string | null;
+}
+
+export interface StorylineParticipantUpdate {
+  wrestler_id: string;
+  role?: string | null;
 }
 
 export interface StorylineResponse {
@@ -1620,6 +1751,7 @@ export interface StorylineResponse {
   heat: number;
   start_date: string | null;
   end_date?: string | null;
+  planned_blowoff?: string | null;
   resolution?: string | null;
   blowoff?: Record<string, unknown> | null;
   handshake?: Record<string, unknown> | null;
@@ -1768,6 +1900,11 @@ export interface TvMove {
   move: string;
   ask?: number | null;
   network?: string | null;
+}
+
+export interface UpdateTagTeamRequest {
+  name?: string | null;
+  team_finisher_name?: string | null;
 }
 
 export interface UserLogin {

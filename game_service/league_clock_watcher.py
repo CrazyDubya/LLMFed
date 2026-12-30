@@ -9,25 +9,17 @@ which advances every world. Set ``LLMFED_LEAGUE_CLOCK=off`` to stop it.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
-from typing import Optional
+
+from game_service.background_worker import (
+    PollingWorker,
+    env_flag_enabled,
+    env_poll_seconds,
+    run_world_ticks_and_publish,
+    startup_workers,
+)
 
 logger = logging.getLogger(__name__)
-
-_task: Optional[asyncio.Task] = None
-
-
-def _poll_seconds() -> float:
-    try:
-        return max(10.0, float(os.getenv("LLMFED_LEAGUE_CLOCK_POLL", "60")))
-    except ValueError:
-        return 60.0
-
-
-def enabled() -> bool:
-    return os.getenv("LLMFED_LEAGUE_CLOCK", "on").lower() not in ("0", "off", "false", "no")
 
 
 def _check_once() -> dict:
@@ -38,35 +30,33 @@ def _check_once() -> dict:
         return league_clock.run_due(db)
 
 
-async def _loop() -> None:
-    from api_gateway import websocket_hub
+async def _step() -> None:
+    await run_world_ticks_and_publish(_check_once)
 
-    loop = asyncio.get_running_loop()
-    while True:
-        try:
-            await asyncio.sleep(_poll_seconds())
-            results = await loop.run_in_executor(None, _check_once)
-            for world_id, result in results.items():
-                await websocket_hub.publish_tick(world_id, result, auto=True)
-        except asyncio.CancelledError:
-            break
-        except Exception:
-            logger.warning("League clock check failed", exc_info=True)
+
+worker = startup_workers.register(
+    PollingWorker(
+        name="league_clock_watcher",
+        step=_step,
+        interval=lambda: env_poll_seconds("LLMFED_LEAGUE_CLOCK_POLL"),
+        sleep_first=True,
+        enabled_check=lambda: env_flag_enabled("LLMFED_LEAGUE_CLOCK"),
+        on_error=lambda _exc: logger.warning("League clock check failed", exc_info=True),
+    )
+)
+
+
+def _poll_seconds() -> float:
+    return worker.poll_seconds()
+
+
+def enabled() -> bool:
+    return worker.enabled()
 
 
 def start() -> None:
-    global _task
-    if not enabled() or (_task is not None and not _task.done()):
-        return
-    _task = asyncio.get_running_loop().create_task(_loop())
+    worker.start()
 
 
 async def stop() -> None:
-    global _task
-    if _task is not None and not _task.done():
-        _task.cancel()
-        try:
-            await _task
-        except asyncio.CancelledError:
-            pass
-    _task = None
+    await worker.stop()

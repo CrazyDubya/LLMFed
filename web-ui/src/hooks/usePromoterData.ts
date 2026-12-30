@@ -6,11 +6,15 @@ import type { WorldEvent } from './useWorldSocket';
 
 interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
-  condition: number; is_injured: boolean; is_npc: boolean; portrait?: Portrait;
-  asking_price?: number;
+  condition: number; is_injured: boolean; is_npc: boolean;
+  gender?: string; portrait?: Portrait; asking_price?: number;
 }
 
-type PromoterChampionship = Championship & { holderName: string | null };
+export type PromoterChampionship = Championship & {
+  holderName: string | null;
+  holder2Name: string | null;
+  holderTeamName: string | null;
+};
 
 const unknownTick = -Infinity;
 
@@ -194,8 +198,10 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       const wrestlerNames = new Map<string, string>(
         [...agents, ...rost].map((w: Wrestler) => [w.id, w.name]),
       );
-      const missingHolderIds = new Set(champs.flatMap(({ current_holder_id }) =>
-        current_holder_id && !wrestlerNames.has(current_holder_id) ? [current_holder_id] : [],
+      const missingHolderIds = new Set(champs.flatMap(({ current_holder_id, current_holder2_id }) =>
+        [current_holder_id, current_holder2_id].filter(
+          (id): id is string => Boolean(id && !wrestlerNames.has(id)),
+        ),
       ));
       await Promise.all([...missingHolderIds].map(async id => {
         const detail = await api.getWrestler(id).catch(() => null);
@@ -209,6 +215,8 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       setChampionships(champs.map(champ => ({
         ...champ,
         holderName: champ.current_holder_id ? wrestlerNames.get(champ.current_holder_id) ?? null : null,
+        holder2Name: champ.current_holder2_id ? wrestlerNames.get(champ.current_holder2_id) ?? null : null,
+        holderTeamName: champ.current_holder_team_name ?? null,
       })));
       setNews(articles);
       setWorldData(world);

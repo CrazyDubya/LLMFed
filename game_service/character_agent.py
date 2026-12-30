@@ -14,7 +14,7 @@ from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy, llm_tape, lookups
+from game_service import llm_client, llm_policy, lookups
 from game_service.ticker_query_helpers import get_active_gimmick
 from game_service.character_prompts import (
     FALLBACK_DECISIONS, FALLBACK_REACTIONS,
@@ -29,56 +29,6 @@ from game_service.character_prompts import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-# Cache the LLM instance to avoid repeated initialization
-_llm_instance = None
-
-
-def _get_llm():
-    """Get or create the LLM singleton. Returns None if unavailable."""
-    global _llm_instance
-    if _llm_instance is not None:
-        return _llm_instance
-    try:
-        from llm_abstraction.provider import get_llm
-        _llm_instance = get_llm()
-        return _llm_instance
-    except Exception as e:
-        logger.debug("LLM not available: %s", e)
-        return None
-
-
-def _llm_call(system_msg: str, user_msg: str, fallback: str,
-              temperature: float = 0.8, max_tokens: int = 200,
-              feature: str = "character_agency") -> str:
-    """Call the LLM with a system/user prompt pair. Returns fallback on any failure.
-
-    ``feature`` names the call for the per-world LLM policy (see
-    ``game_service.llm_policy``); a world that has it off, or has spent its
-    daily budget, gets the fallback.
-    """
-    if not llm_policy.allowed(feature):
-        return fallback
-
-    def call() -> Optional[str]:
-        llm = _get_llm()
-        if not llm:
-            return None
-        try:
-            response = llm.generate(
-                user_msg, system_message=system_msg,
-                temperature=temperature, max_tokens=max_tokens,
-            )
-            if response and response.content and len(response.content.strip()) > 10:
-                return response.content.strip()
-        except Exception as e:
-            logger.debug("LLM call failed, using fallback: %s", e)
-        return None
-
-    # Inside a seeded game day a replay reads the reply its original got.
-    reply = llm_tape.reply(feature, system_msg, user_msg, call, llm_policy.within_budget)
-    return fallback if reply is None else reply
 
 
 # -- Shared response-parsing helper ------------------------------------------
@@ -145,8 +95,8 @@ def _character_decide(db, wrestler, gimmick, situation, options):
     system_prompt = _build_character_system_prompt(db, wrestler, gimmick)
     user_prompt = build_decide_prompt(wrestler.name, situation, options)
 
-    result = _llm_call(system_prompt, user_prompt, "", max_tokens=100,
-                       feature="character_agency")
+    result = llm_client.llm_call(system_prompt, user_prompt, "", max_tokens=100,
+                                 feature="character_agency")
     if not result:
         return fallback
 
@@ -188,8 +138,8 @@ def character_speak(db: Session, wrestler_id: str,
     system_prompt = build_character_system_prompt(db, wrestler_id)
     user_prompt = build_speak_prompt(wrestler.name, context, tone)
 
-    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=200,
-                     feature="promo")
+    return llm_client.llm_call(system_prompt, user_prompt, fallback, max_tokens=200,
+                               feature="promo")
 
 
 def character_react(db: Session, wrestler_id: str,
@@ -214,8 +164,8 @@ def character_react(db: Session, wrestler_id: str,
     system_prompt = build_character_system_prompt(db, wrestler_id)
     user_prompt = build_react_prompt(wrestler.name, event_type, event_details)
 
-    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=100,
-                     feature="character_agency")
+    return llm_client.llm_call(system_prompt, user_prompt, fallback, max_tokens=100,
+                               feature="character_agency")
 
 
 def character_social_media_post(db: Session, wrestler_id: str,
@@ -240,8 +190,8 @@ def character_social_media_post(db: Session, wrestler_id: str,
     user_prompt = build_social_media_prompt(wrestler.name, platform,
                                             post_type, recent_event)
 
-    return _llm_call(system_prompt, user_prompt, "", max_tokens=80,
-                     feature="social")
+    return llm_client.llm_call(system_prompt, user_prompt, "", max_tokens=80,
+                               feature="social")
 
 
 # -- Booker AI ----------------------------------------------------------------
@@ -287,8 +237,8 @@ def booker_decide_storyline(db: Session, federation_id: str,
                                                 wrestler1_name, wrestler2_name,
                                                 context, history=_federation_history(db, federation_id))
 
-    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150,
-                       feature="storyline_booker")
+    result = llm_client.llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150,
+                                 feature="storyline_booker")
     if not result:
         return fallback
 
@@ -336,8 +286,8 @@ def booker_decide_finish(db: Session, federation_id: str,
                                              storyline_context, is_ppv,
                                              history=_federation_history(db, federation_id))
 
-    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100,
-                       feature="match_finish")
+    result = llm_client.llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100,
+                                 feature="match_finish")
     if not result:
         return fallback
 
@@ -367,7 +317,8 @@ def booker_decide_finish(db: Session, federation_id: str,
 
 # -- Character agency tick ----------------------------------------------------
 
-def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[str]:
+def tick_character_agency(db: Session, world_id: str, game_date: str, *,
+                          commit_each: bool = False) -> List[str]:
     """Daily character agency tick — LLM-driven wrestlers make decisions.
 
     Each wrestler has a small chance per day to take an autonomous action:
@@ -504,5 +455,8 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
             wrestler.condition = min(100, wrestler.condition + 5)
         elif action in ("challenge_someone_above", "issue_open_challenge", "demand_title_shot"):
             wrestler.popularity = min(100, wrestler.popularity + random.randint(1, 2))
+
+        if commit_each:
+            db.commit()
 
     return events

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   api, type BusinessOffice, type BusinessSponsor, type MedicalLevel, type ProductionLevel, type TicketLevel,
 } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 
 interface BusinessOfficePanelProps {
@@ -11,8 +12,6 @@ interface BusinessOfficePanelProps {
 }
 
 const button = 'px-2 py-1 rounded border border-gray-700 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
-const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
-const signed = (n: number) => (n < 0 ? `-${money(-n)}` : money(n));
 
 const TICKET_NOTE: Record<TicketLevel, string> = {
   cheap: 'Fills more seats, less per head',
@@ -76,7 +75,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
   const gone = office.sponsors.filter(s => s.status === 'left');
 
   const sponsorLine = (s: BusinessSponsor) => (
-    <span><span className="text-gray-100">{s.name}</span>: {money(s.weekly)} a week. {s.condition}</span>
+    <span><span className="text-gray-100">{s.name}</span>: {formatDollars(s.weekly)} a week. {s.condition}</span>
   );
 
   return (
@@ -86,7 +85,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="levers-heading">
         <div className="flex items-baseline justify-between gap-2">
           <h3 id="levers-heading" className="text-sm font-semibold text-amber-300">Tickets and production</h3>
-          <span className="text-xs text-gray-400">Bank: {signed(office.budget)}</span>
+          <span className="text-xs text-gray-400">Bank: {formatDollars(office.budget)}</span>
         </div>
         <fieldset className="space-y-1">
           <legend className="text-xs text-gray-400">Ticket prices</legend>
@@ -110,7 +109,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
                 <button key={level} type="button" className={`${button} ${office.production_level === level ? 'border-amber-500 text-amber-200' : ''}`}
                   aria-pressed={office.production_level === level} disabled={busy}
                   onClick={() => act(() => api.setBusinessLevers(federationId, { production_level: level }))}>
-                  {level[0].toUpperCase() + level.slice(1)}{cost ? ` (${cost > 0 ? '+' : '-'}${money(Math.abs(cost))}/wk)` : ''}
+                  {level[0].toUpperCase() + level.slice(1)}{cost ? ` (${cost > 0 ? '+' : '-'}${formatDollars(Math.abs(cost))}/wk)` : ''}
                 </button>
               );
             })}
@@ -135,7 +134,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
                   <button key={level} type="button" className={`${button} ${office.medical_level === level ? 'border-amber-500 text-amber-200' : ''}`}
                     aria-pressed={office.medical_level === level} disabled={busy}
                     onClick={() => act(() => api.setBusinessLevers(federationId, { medical_level: level }))}>
-                    {level[0].toUpperCase() + level.slice(1)}{cost ? ` (+${money(cost)}/wk)` : ''}
+                    {level[0].toUpperCase() + level.slice(1)}{cost ? ` (+${formatDollars(cost)}/wk)` : ''}
                   </button>
                 );
               })}
@@ -153,13 +152,13 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
         <h3 id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</h3>
         {deal ? (
           <p className="text-xs text-gray-300" data-testid="tv-contract">
-            {deal.network} pays {money(deal.weekly_fee)} a week for {deal.days_left} more days. Weekly shows need a
+            {deal.network} pays {formatDollars(deal.weekly_fee)} a week for {deal.days_left} more days. Weekly shows need a
             {' '}{deal.min_rating} rating or better: {deal.strikes} of {deal.strikes_to_cut} misses so far before
             the fee is cut.
           </p>
         ) : (
           <p className="text-xs text-gray-400">
-            You aren't on TV. Networks think your slot is worth about {money(office.market_value)} a week
+            You aren't on TV. Networks think your slot is worth about {formatDollars(office.market_value)} a week
             {office.recent_tv_rating != null ? `, going by your recent ${office.recent_tv_rating} ratings` : ''}.
           </p>
         )}
@@ -173,14 +172,14 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
                     <label className="flex items-center gap-1">
                       <input type="radio" name="tv-network" disabled={b.out} checked={b.network === chosen?.network}
                         onChange={() => setNetwork(b.network)} />
-                      <span>{b.network}: {money(b.offer)} a week. {b.wants}: a {b.min_rating} rating or better.</span>
+                      <span>{b.network}: {formatDollars(b.offer)} a week. {b.wants}: a {b.min_rating} rating or better.</span>
                     </label>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="text-xs text-gray-300">
-                On the table: {money(talks.offer)} a week for a year. You can counter {talks.counters_left} more
+                On the table: {formatDollars(talks.offer)} a week for a year. You can counter {talks.counters_left} more
                 {talks.counters_left === 1 ? ' time' : ' times'}; push too far and they walk.
               </p>
             )}
@@ -194,7 +193,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className={button} disabled={busy}
                 onClick={() => act(() => (rivalBids ? api.tvMove(federationId, 'accept', undefined, chosen?.network) : api.tvMove(federationId, 'accept')))}>
-                Accept {money(best)}</button>
+                Accept {formatDollars(best)}</button>
               {talks.can_play_off && (
                 <button type="button" className={button} disabled={busy}
                   onClick={() => act(() => api.tvMove(federationId, 'play'))}>Play them off</button>
@@ -265,14 +264,14 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
             <table className="w-full text-xs text-gray-300">
               <tbody>
                 {Object.entries(office.last_week.income).map(([k, v]) => (
-                  <tr key={`in-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-green-400">{signed(v)}</td></tr>
+                  <tr key={`in-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-green-400">{formatDollars(v)}</td></tr>
                 ))}
                 {Object.entries(office.last_week.costs).filter(([, v]) => v !== 0).map(([k, v]) => (
-                  <tr key={`out-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-red-400">{signed(-v)}</td></tr>
+                  <tr key={`out-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-red-400">{formatDollars(-v)}</td></tr>
                 ))}
                 <tr className="border-t border-gray-700 font-semibold">
                   <td>Net for the week to {office.last_week.date}</td>
-                  <td className={`text-right ${office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}`}>{signed(office.last_week.net)}</td>
+                  <td className={`text-right ${office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}`}>{formatDollars(office.last_week.net)}</td>
                 </tr>
               </tbody>
             </table>

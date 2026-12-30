@@ -199,11 +199,12 @@ _FEDERATION_MOVES: tuple = (
     ({"POST"}, r"shows|talks|deals|vignettes|feud-templates|briefcase/cash-in"),
     ({"PUT"}, r"vision|locker-culture"),
     ({"POST"}, r"vision/regenerate"),
-    ({"POST"}, rf"championships(/{_ID}/(split|revive|retire))?"),
+    ({"POST"}, rf"championships(/{_ID}/(split|revive|retire|vacate|award))?"),
     ({"PATCH"}, rf"championships/{_ID}"),
     ({"POST"}, rf"wrestlers(/{_ID}/repackage)?"),
     ({"PATCH"}, rf"wrestlers/{_ID}"),
-    ({"POST"}, rf"injuries/{_ID}|storylines/{_ID}/handshake|tag-teams/{_ID}/name"),
+    ({"POST"}, rf"injuries/{_ID}|storylines/{_ID}/handshake|tag-teams(/{_ID}/(name|disband))?"),
+    ({"PATCH"}, rf"tag-teams/{_ID}"),
     ({"POST"}, rf"mentorships(/{_ID}/end)?"),
     ({"PUT"}, r"business/levers"),
     ({"POST"}, r"business/(tv|sponsors)"),
@@ -229,7 +230,7 @@ _OWN_THING_MOVES: tuple = (
     ({"POST"}, rf"deals/{_ID}/(accept|decline|withdraw)"),
     ({"POST"}, rf"shows/{_ID}/(angles|card-draft|card-draft/book|celebrity|copy-last-card|interviews"
                r"|matches|preset|promos)"),
-    ({"PATCH"}, rf"shows/{_ID}/card/order"),
+    ({"PATCH"}, rf"shows/{_ID}/(card/order|segments/{_ID})"),
     ({"DELETE"}, rf"shows/{_ID}/(celebrity|segments/{_ID})"),
     ({"PATCH"}, rf"stables/{_ID}(/members/{_ID}/role)?"),
     ({"POST"}, rf"stables/{_ID}/members"),
@@ -276,7 +277,7 @@ REFUSED_MOVES: Dict[str, str] = {
     "accounts, joining and starting worlds": (
         r"/game/auth/.*|/game/(new-game|worlds|players)|/game/notifications/.*|/game/worlds/\{world_id\}/spectators.*"),
     "the host's own controls": (
-        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|tick"
+        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|llm-test|tick"
         r"|advance(/stop)?|chat-channel.*|sandbox.*|skips|skips/\{skip_id\}/resume|eras|eras/\{run_id\}(/(go|stop|return))?)"
         r"|/game/deals/\{deal_id\}/host|/scheduler/.*"),
     "checkpoints and rewinds": r"/game/snapshots.*",

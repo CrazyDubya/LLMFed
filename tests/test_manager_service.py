@@ -13,10 +13,10 @@ from models.game_models import (
 from game_service.manager_service import (
     ManagerAlreadyAssignedError, ManagerNotFoundError,
     create_manager, assign_manager, remove_manager,
-    get_manager_clients, get_wrestler_manager,
+    get_wrestler_manager,
     list_managers, list_manager_bonds,
-    generate_manager_promo, calculate_interference_chance,
-    attempt_interference, calculate_manager_bonus,
+    generate_manager_promo,
+    attempt_manager_interference, calculate_manager_bonus,
 )
 
 
@@ -151,17 +151,6 @@ class TestManagerCRUD:
         assert get_wrestler_manager(db, wrestlers[0].id)["bond"].id == bond_id
         assert len(list_manager_bonds(db, world.id, active_only=False)) == 1
 
-    def test_get_manager_clients(self, db, world, federation, wrestlers):
-        mgr = create_manager(db, world.id, "The Agent", federation_id=federation.id)
-        assign_manager(db, world.id, mgr.id, wrestlers[0].id)
-        assign_manager(db, world.id, mgr.id, wrestlers[1].id)
-
-        clients = get_manager_clients(db, mgr.id)
-        assert len(clients) == 2
-        names = {c["client_name"] for c in clients}
-        assert "Alpha" in names
-        assert "Beta" in names
-
     def test_get_wrestler_manager(self, db, world, federation, wrestlers):
         mgr = create_manager(db, world.id, "Bobby", federation_id=federation.id)
         assign_manager(db, world.id, mgr.id, wrestlers[0].id)
@@ -236,22 +225,14 @@ class TestManagerPromos:
 # ---------------------------------------------------------------------------
 
 class TestInterference:
-    def test_interference_chance_in_range(self, db, world, federation):
-        mgr = create_manager(db, world.id, "Interference Expert", federation_id=federation.id)
-        chance = calculate_interference_chance(db, mgr.id)
-        assert 0.05 <= chance <= 0.8
-
-    def test_interference_chance_nonexistent(self, db):
-        assert calculate_interference_chance(db, "fake") == 0.0
-
-    def test_attempt_interference_produces_description(self, db, world, federation):
+    def test_attempt_manager_interference_produces_description(self, db, world, federation):
         mgr = create_manager(db, world.id, "Sneaky", federation_id=federation.id)
-        result = attempt_interference(db, mgr.id)
+        result = attempt_manager_interference(mgr)
         assert isinstance(result["success"], bool)
         assert result["description"]  # Has a narrative description
 
-    def test_attempt_interference_nonexistent(self, db):
-        result = attempt_interference(db, "fake")
+    def test_attempt_manager_interference_none(self):
+        result = attempt_manager_interference(None)
         assert result["success"] is False
         assert result["description"] == ""
 

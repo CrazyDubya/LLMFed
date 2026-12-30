@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { api } from './client.ts';
+import { api, ApiError, SESSION_EXPIRED, SESSION_REFRESHED } from './client.ts';
 
 function mockRequest(t, { path, method = 'GET', body, response, status = 200 }) {
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -64,6 +64,44 @@ const cases = [
     request: () => api.stopScheduler(),
     response: { running: false },
   },
+  {
+    path: '/game/managers/mgr-1/promo?client_wrestler_id=w-1',
+    method: 'POST',
+    request: () => api.generateManagerPromo('mgr-1', 'w-1'),
+    response: { content: 'My client dominates!', quality_rating: 4.5, heat_generated: 42 },
+  },
+  {
+    path: '/game/managers/mgr-1/promo?client_wrestler_id=w-1&target_wrestler_id=w-2&promo_type=callout',
+    method: 'POST',
+    request: () => api.generateManagerPromo('mgr-1', 'w-1', 'w-2', 'callout'),
+    response: { content: 'Watch your back!', quality_rating: 4.8, heat_generated: 55 },
+  },
+  {
+    path: '/game/stables/stable-1/members/w-2/role',
+    method: 'PATCH',
+    body: { new_role: 'enforcer' },
+    request: () => api.updateStableMemberRole('stable-1', 'w-2', 'enforcer'),
+    response: { wrestler_id: 'w-2', role: 'enforcer' },
+  },
+  {
+    path: '/game/stables/stable-1',
+    method: 'PATCH',
+    body: {
+      name: 'The Wolfpack',
+      short_name: 'WP',
+      alignment: 'face',
+      catchphrase: 'Howl at the moon',
+      group_finisher_name: 'Pack Attack',
+    },
+    request: () => api.updateStable('stable-1', {
+      name: 'The Wolfpack',
+      short_name: 'WP',
+      alignment: 'face',
+      catchphrase: 'Howl at the moon',
+      group_finisher_name: 'Pack Attack',
+    }),
+    response: { id: 'stable-1', name: 'The Wolfpack' },
+  },
 ];
 
 for (const scenario of cases) {
@@ -113,25 +151,120 @@ function expiredSession(t, { refreshWorks = true } = {}) {
   return { store, calls };
 }
 
+function captureDispatchedEvents(t) {
+  const events = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'dispatchEvent');
+  Object.defineProperty(globalThis, 'dispatchEvent', {
+    configurable: true,
+    value: event => {
+      events.push(event.type);
+      return true;
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'dispatchEvent', previous);
+    else delete globalThis.dispatchEvent;
+  });
+  return events;
+}
+
 test('an expired sign-in is renewed once and the calls go through', async t => {
   const { store, calls } = expiredSession(t);
+  const events = captureDispatchedEvents(t);
+
   assert.deepEqual(await Promise.all([api.getMe(), api.getMe(), api.getMe()]), Array(3).fill({ id: 'user-1' }));
   assert.equal(calls.filter(url => url === '/game/auth/refresh').length, 1);
   assert.equal(store.get('token'), 'fresh');
   assert.equal(store.get('refreshToken'), 'refresh-2');
+  assert.deepEqual(events, [SESSION_REFRESHED]);
 });
 
 test('a sign-in that cannot be renewed is reported as signed out', async t => {
   const { store, calls } = expiredSession(t, { refreshWorks: false });
-  await assert.rejects(api.getMe(), { status: 401 });
+  const events = captureDispatchedEvents(t);
+
+  await assert.rejects(api.getMe(), err => err instanceof ApiError && err.status === 401);
   assert.deepEqual(calls, ['/game/auth/me', '/game/auth/refresh']);
+  assert.equal(store.has('token'), false);
   assert.equal(store.has('refreshToken'), false);
+  assert.deepEqual(events, [SESSION_EXPIRED]);
 });
 
-test('a wrong password does not try to renew the old sign-in', async t => {
-  const { calls } = expiredSession(t);
+test('401 without refreshToken skips refresh and dispatches SESSION_EXPIRED', async t => {
+  const store = new Map([['token', 'legacy-access']]);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value),
+      removeItem: key => store.delete(key),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+
+  const events = captureDispatchedEvents(t);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    return Response.json({ detail: 'Not authenticated' }, { status: 401 });
+  });
+
+  await assert.rejects(api.getMe(), err => err instanceof ApiError && err.status === 401);
+  assert.deepEqual(calls, ['/game/auth/me']);
+  assert.equal(store.has('token'), false);
+  assert.deepEqual(events, [SESSION_EXPIRED]);
+});
+
+test('a wrong password or auth endpoint 401 does not try to renew the old sign-in', async t => {
+  const { store, calls } = expiredSession(t, { refreshWorks: false });
   await assert.rejects(api.login({ username: 'a', password: 'b' }), { status: 401 });
-  assert.deepEqual(calls, ['/game/auth/login']);
+  await assert.rejects(api.register({ email: 'a@b.com', username: 'a', password: 'b' }), { status: 401 });
+  await assert.rejects(api.refreshToken('refresh-1'), { status: 401 });
+  assert.deepEqual(calls, ['/game/auth/login', '/game/auth/register', '/game/auth/refresh']);
+  assert.equal(store.get('token'), 'expired');
+  assert.equal(store.get('refreshToken'), 'refresh-1');
+});
+
+test('api.generateApiKey and api.revokeApiKey call the /game/auth/api-key endpoints', async t => {
+  const store = new Map([['token', 'signed-in-token']]);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value),
+      removeItem: key => store.delete(key),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const headers = new Headers(options?.headers);
+    calls.push({ url, method: options?.method ?? 'GET', auth: headers.get('Authorization') });
+    if (options?.method === 'POST') {
+      return Response.json({ api_key: 'llmfed_live_123', message: 'Save this key' });
+    }
+    return Response.json({ message: 'API key revoked' });
+  });
+
+  const generated = await api.generateApiKey();
+  assert.deepEqual(generated, { api_key: 'llmfed_live_123', message: 'Save this key' });
+
+  const revoked = await api.revokeApiKey();
+  assert.deepEqual(revoked, { message: 'API key revoked' });
+
+  assert.deepEqual(calls, [
+    { url: '/game/auth/api-key', method: 'POST', auth: 'Bearer signed-in-token' },
+    { url: '/game/auth/api-key', method: 'DELETE', auth: 'Bearer signed-in-token' },
+  ]);
 });
 
 test('no call repeats the /game prefix that request() already adds', async () => {

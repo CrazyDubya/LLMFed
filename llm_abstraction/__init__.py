@@ -2,7 +2,7 @@
 LLM Abstraction Layer
 
 Provides a unified interface for different LLM providers with automatic fallback,
-retry logic, circuit breaking, streaming, cost tracking, caching, and async support.
+retry logic, circuit breaking, streaming, cost tracking, and async support.
 """
 
 from .provider import (
@@ -24,8 +24,6 @@ from .provider import (
     LLMPermanentError,
     BudgetExceededError,
 )
-from .cache import LLMResponseCache
-from .async_support import AsyncLLM
 
 __all__ = [
     # Core
@@ -47,10 +45,6 @@ __all__ = [
     # Cost/budget
     "TokenBudget",
     "estimate_cost",
-    # Caching
-    "LLMResponseCache",
-    # Async
-    "AsyncLLM",
     # Singleton
     "get_llm",
     "reset_llm",

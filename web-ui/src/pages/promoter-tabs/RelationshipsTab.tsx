@@ -1,7 +1,15 @@
-import { api } from '../../api/client';
+import { useState } from 'react';
+import { api, type ManagerPromoResult } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 import { AlignmentBadge, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
+
+const MANAGER_PROMO_TYPES = [
+  { value: 'in_ring', label: 'In-Ring' },
+  { value: 'backstage', label: 'Backstage' },
+  { value: 'interview', label: 'Interview' },
+  { value: 'callout', label: 'Callout' },
+] as const;
 
 interface RelationshipsTabProps {
   worldId: string | null;
@@ -28,6 +36,12 @@ export default function RelationshipsTab({
   formData, setFormData,
   loadData, setError,
 }: RelationshipsTabProps) {
+  const [openPromoBondId, setOpenPromoBondId] = useState<string | null>(null);
+  const [promoTargets, setPromoTargets] = useState<Record<string, string>>({});
+  const [promoTypes, setPromoTypes] = useState<Record<string, string>>({});
+  const [promoLoadingBondId, setPromoLoadingBondId] = useState<string | null>(null);
+  const [promoResults, setPromoResults] = useState<Record<string, ManagerPromoResult>>({});
+
   return (
     <div className="space-y-6">
       {/* Action buttons */}
@@ -183,7 +197,15 @@ export default function RelationshipsTab({
         <h3 className="text-lg font-semibold text-amber-400 mb-3">Manager &amp; Valet Bonds</h3>
         {managerBonds.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {managerBonds.map((b: any) => (
+            {managerBonds.map((b: any) => {
+              const isPromoOpen = openPromoBondId === b.id;
+              const isPromoLoading = promoLoadingBondId === b.id;
+              const promoResult = promoResults[b.id];
+              const targetOptions = roster.filter(w => w.id !== b.client_wrestler_id);
+              const selectedTarget = promoTargets[b.id] || '';
+              const selectedPromoType = promoTypes[b.id] || 'in_ring';
+
+              return (
               <div key={b.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex items-center justify-between mb-2">
                   <div>
@@ -193,25 +215,112 @@ export default function RelationshipsTab({
                   </div>
                   <RoleBadge role={b.role} />
                 </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4 text-xs text-gray-400">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
                     <span>Effectiveness: {b.effectiveness}%</span>
                     <span>Specialization: {b.specialization}</span>
                     <span>+{b.charisma_bonus} CHA</span>
                     <span>+{b.heat_bonus} Heat</span>
                   </div>
-                  <button
-                    onClick={async () => {
-                      try {
-                        await api.removeManagerBond(b.id);
-                        await loadData();
-                      } catch (err) { setError(getErrorMessage(err)); }
-                    }}
-                    className="px-2 py-0.5 text-xs bg-red-900/50 hover:bg-red-800/50 text-red-300 rounded"
-                  >End</button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setOpenPromoBondId(isPromoOpen ? null : b.id)}
+                      className="px-2 py-0.5 text-xs bg-cyan-900/50 hover:bg-cyan-800/50 text-cyan-300 rounded"
+                    >{isPromoOpen ? 'Close' : 'Promo'}</button>
+                    <button
+                      onClick={async () => {
+                        try {
+                          await api.removeManagerBond(b.id);
+                          await loadData();
+                        } catch (err) { setError(getErrorMessage(err)); }
+                      }}
+                      className="px-2 py-0.5 text-xs bg-red-900/50 hover:bg-red-800/50 text-red-300 rounded"
+                    >End</button>
+                  </div>
                 </div>
+                {isPromoOpen && (
+                  <div className="mt-3 pt-3 border-t border-gray-800 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor={`promo-target-${b.id}`} className="text-xs text-gray-400 block mb-1">
+                          Target Wrestler (optional)
+                        </label>
+                        <select
+                          id={`promo-target-${b.id}`}
+                          className="w-full p-1.5 bg-surface border border-gray-700 rounded text-white text-xs"
+                          value={selectedTarget}
+                          onChange={e => setPromoTargets(prev => ({ ...prev, [b.id]: e.target.value }))}
+                        >
+                          <option value="">No specific target</option>
+                          {targetOptions.map(w => (
+                            <option key={w.id} value={w.id}>{w.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor={`promo-type-${b.id}`} className="text-xs text-gray-400 block mb-1">
+                          Promo Type
+                        </label>
+                        <select
+                          id={`promo-type-${b.id}`}
+                          className="w-full p-1.5 bg-surface border border-gray-700 rounded text-white text-xs"
+                          value={selectedPromoType}
+                          onChange={e => setPromoTypes(prev => ({ ...prev, [b.id]: e.target.value }))}
+                        >
+                          {MANAGER_PROMO_TYPES.map(pt => (
+                            <option key={pt.value} value={pt.value}>{pt.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isPromoLoading}
+                      onClick={async () => {
+                        setPromoLoadingBondId(b.id);
+                        try {
+                          const result = await api.generateManagerPromo(
+                            b.manager_id,
+                            b.client_wrestler_id,
+                            selectedTarget || undefined,
+                            selectedPromoType,
+                          );
+                          setPromoResults(prev => ({ ...prev, [b.id]: result }));
+                        } catch (err) {
+                          setError(getErrorMessage(err));
+                        } finally {
+                          setPromoLoadingBondId(null);
+                        }
+                      }}
+                      className="px-3 py-1 bg-cyan-700 enabled:hover:bg-cyan-600 disabled:bg-gray-700 text-white rounded text-xs font-medium"
+                    >{isPromoLoading ? 'Generating...' : 'Generate Promo'}</button>
+                  </div>
+                )}
+                {promoResult && (
+                  <div className="mt-3 p-3 rounded bg-surface/80 border border-cyan-800/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <span className="text-amber-300 font-medium">Quality: {promoResult.quality_rating}/5</span>
+                        <span className="text-red-300 font-medium">Heat: +{promoResult.heat_generated}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss promo"
+                        onClick={() => setPromoResults(prev => {
+                          const next = { ...prev };
+                          delete next[b.id];
+                          return next;
+                        })}
+                        className="text-xs text-gray-400 hover:text-white"
+                      >Dismiss</button>
+                    </div>
+                    <p className="text-sm text-gray-200 italic">"{promoResult.content}"</p>
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="text-gray-500 text-sm">No manager bonds. Assign managers to wrestlers to boost their presence!</p>

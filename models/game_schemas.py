@@ -526,6 +526,71 @@ class WrestlerDetailResponse(BaseModel):
     win_loss: Dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
 
 
+class CareerHubFederation(BaseModel):
+    id: str
+    name: str
+    short_name: Optional[str] = None
+    prestige: int = 50
+
+
+class CareerHubContract(BaseModel):
+    id: str
+    status: str
+    salary_weekly: float
+    start_date: str
+    end_date: Optional[str] = None
+    is_exclusive: bool = True
+
+
+class CareerHubChampionship(BaseModel):
+    id: str
+    name: str
+    prestige: int = 50
+    defenses: int = 0
+
+
+class CareerHubRival(BaseModel):
+    id: str
+    name: str
+
+
+class CareerHubStoryline(BaseModel):
+    id: str
+    name: str
+    storyline_type: str = "feud"
+    status: str = "active"
+    heat: int = 50
+    rivals: List[CareerHubRival] = Field(default_factory=list)
+
+
+class CareerHubShow(BaseModel):
+    id: str
+    name: str
+    show_type: str = "weekly"
+    game_date: str
+    venue: Optional[str] = None
+    is_booked: bool = False
+    match_id: Optional[str] = None
+    opponents: List[str] = Field(default_factory=list)
+
+
+class CareerHubPromoEvent(BaseModel):
+    id: int
+    game_date: str
+    description: str
+
+
+class CareerHubResponse(BaseModel):
+    wrestler_id: str
+    federation: Optional[CareerHubFederation] = None
+    contract: Optional[CareerHubContract] = None
+    championships: List[CareerHubChampionship] = Field(default_factory=list)
+    win_loss: Dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
+    active_storylines: List[CareerHubStoryline] = Field(default_factory=list)
+    upcoming_shows: List[CareerHubShow] = Field(default_factory=list)
+    recent_promos: List[CareerHubPromoEvent] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Shows
 # ---------------------------------------------------------------------------
@@ -732,9 +797,20 @@ class StorylineCreate(BaseModel):
     federation_id: Optional[str] = None
 
 
+class StorylineParticipantUpdate(BaseModel):
+    wrestler_id: str
+    role: Optional[str] = None
+
+
 class StorylineAdvance(BaseModel):
     status: Optional[str] = None
     heat_boost: int = 0
+    name: Optional[str] = None
+    description: Optional[str] = None
+    storyline_type: Optional[str] = None
+    planned_blowoff: Optional[str] = None
+    resolution: Optional[str] = None
+    participants: Optional[List[StorylineParticipantUpdate | str]] = None
 
 
 class StorylineResponse(BaseModel):
@@ -748,6 +824,7 @@ class StorylineResponse(BaseModel):
     heat: int
     start_date: Optional[str]
     end_date: Optional[str] = None
+    planned_blowoff: Optional[str] = None
     resolution: Optional[str] = None
     blowoff: Optional[Dict[str, Any]] = None
     # The respect handshake after the blowoff, if any: {date, until} (game_service.respect_service).
@@ -781,6 +858,9 @@ class ChampionshipResponse(BaseModel):
     is_tag_team: bool
     division: str = "open"
     current_holder_id: Optional[str]
+    current_holder2_id: Optional[str] = None
+    current_holder_team_id: Optional[str] = None
+    current_holder_team_name: Optional[str] = None
     defenses: int
     is_active: bool
     prestige_label: Optional[str] = None
@@ -799,6 +879,10 @@ class ChampionshipReignResponse(BaseModel):
     id: int
     wrestler_id: str
     wrestler_name: Optional[str]
+    wrestler2_id: Optional[str] = None
+    wrestler2_name: Optional[str] = None
+    tag_team_id: Optional[str] = None
+    tag_team_name: Optional[str] = None
     reign_start: str
     reign_end: Optional[str]
     defenses: int
@@ -899,6 +983,13 @@ class ShowSegmentResponse(BaseModel):
     surprise_type: Optional[str] = None
     surprise_leaked: Optional[bool] = None
     surprise_pop: Optional[int] = None
+    # Match booking details (populated for match segments so the card builder can edit in place).
+    match_type: Optional[str] = None
+    stipulation: Optional[str] = None
+    is_title_match: Optional[bool] = None
+    championship_id: Optional[str] = None
+    planned_winner_id: Optional[str] = None
+    planned_finish: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -915,6 +1006,28 @@ class AngleBookingRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=300)
     # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
     surprise: bool = False
+
+
+class SegmentUpdateRequest(BaseModel):
+    """In-place update payload for an uncompleted match, promo, or angle segment."""
+    # Match fields
+    participant_ids: Optional[List[str]] = Field(default=None, min_length=2)
+    match_type: Optional[MatchType] = None
+    stipulation: Optional[str] = Field(default=None, max_length=100)
+    is_title_match: Optional[bool] = None
+    championship_id: Optional[str] = None
+    planned_winner_id: Optional[str] = None
+    planned_finish: Optional[str] = Field(default=None, max_length=30)
+    # Promo / Angle fields
+    wrestler_id: Optional[str] = None
+    target_wrestler_id: Optional[str] = None
+    promo_type: Optional[str] = Field(default=None, pattern=r"^(in_ring|backstage|interview)$")
+    turn_wrestler_id: Optional[str] = None
+    turn_alignment: Optional[Literal["face", "heel"]] = None
+    angle_kind: Optional[Literal["backstage", "interview", "attack"]] = None
+    surprise: Optional[bool] = None
+    description: Optional[str] = Field(default=None, max_length=300)
+    planned_duration_minutes: Optional[int] = Field(default=None, ge=1, le=60)
 
 
 class MatchResultResponse(BaseModel):
@@ -1185,14 +1298,21 @@ class FeudPackage(BaseModel):
 
 class FeudStoryResponse(BaseModel):
     storyline_id: str
+    world_id: Optional[str] = None
     name: str
     status: str
     heat: int
     storyline_type: str
     federation_id: Optional[str] = None
+    description: Optional[str] = None
+    planned_blowoff: Optional[str] = None
+    resolution: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     sides: List[FeudSide]
+    participants: List[Dict[str, Any]] = []
     record: Dict[str, int]  # wins per wrestler id, plus "no_winner"
     beats: List[FeudBeat]
     packages: List[FeudPackage] = []
+    can_edit: bool = False
+    plan: Optional[Dict[str, Any]] = None

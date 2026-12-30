@@ -11,7 +11,7 @@ from core_engine import match_story as story
 from core_engine.match_db_integration import _story_stakes, simulate_match_from_db
 from core_engine.match_engine import MatchSimulator, MatchSpot
 from models.db_models import Base
-from models.game_models import GameFederationDB, GameWrestlerDB, MatchDB
+from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, MatchDB
 from game_service.show_service import book_match, create_show
 from game_service.world_service import create_world
 from tests.test_feud_blowoffs import _setup
@@ -176,10 +176,17 @@ def test_no_feud_no_stakes(db):
 
 def test_the_story_is_saved_with_the_match(db, monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    world = create_world(db, "Story world")
+    world = create_world(db, "Story world", world_config={"intergender": True})
     fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
     show = create_show(db, world.id, fed.id, "Story show")
-    a, b = db.query(GameWrestlerDB).filter_by(world_id=world.id, gender="male").limit(2).all()
+    a, b = db.query(GameWrestlerDB).join(
+        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
+    ).filter(
+        GameWrestlerDB.world_id == world.id,
+        GameWrestlerDB.gender == "male",
+        ContractDB.federation_id == fed.id,
+        ContractDB.status == "active",
+    ).limit(2).all()
     segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
     db.commit()
     match = db.get(MatchDB, segment.match_id)
@@ -195,10 +202,17 @@ def test_the_story_is_saved_with_the_match(db, monkeypatch):
 def test_the_play_by_play_carries_the_story(db, monkeypatch):
     from api_gateway.routes.booking_routes import api_get_play_by_play
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    world = create_world(db, "Story replay")
+    world = create_world(db, "Story replay", world_config={"intergender": True})
     fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
     show = create_show(db, world.id, fed.id, "Replay show")
-    a, b = db.query(GameWrestlerDB).filter_by(world_id=world.id, gender="male").limit(2).all()
+    a, b = db.query(GameWrestlerDB).join(
+        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
+    ).filter(
+        GameWrestlerDB.world_id == world.id,
+        GameWrestlerDB.gender == "male",
+        ContractDB.federation_id == fed.id,
+        ContractDB.status == "active",
+    ).limit(2).all()
     segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
     db.commit()
     match = db.get(MatchDB, segment.match_id)

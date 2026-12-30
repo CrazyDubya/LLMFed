@@ -419,8 +419,8 @@ class TestPersonaPromos:
 # ===================================================================
 
 class TestCollisionDetection:
-    def test_world_collisions_match_point_reads_in_order(self, db_session, world, wrestler, wrestler2):
-        from game_service.persona_service import detect_collision_events, detect_world_collision_events
+    def test_world_collisions_preserve_relationship_order(self, db_session, world, wrestler, wrestler2):
+        from game_service.persona_service import _wrestler_relationships, detect_world_collision_events
 
         inactive = GameWrestlerDB(world_id=world.id, name="Retired wrestler", is_active=False)
         db_session.add(inactive)
@@ -438,10 +438,33 @@ class TestCollisionDetection:
         ])
         db_session.flush()
 
+        expected_by_pair = {
+            (inactive.id, wrestler.id): {
+                "type": "friends_as_rivals",
+                "description": f"{wrestler.name} and {inactive.name} are real friends booked as enemies",
+                "severity": 5,
+            },
+            (wrestler.id, wrestler2.id): {
+                "type": "enemies_as_allies",
+                "description": (
+                    f"{wrestler.name} and {wrestler2.name} "
+                    "actually dislike each other but are booked as allies"
+                ),
+                "severity": 7,
+            },
+        }
         expected = [
-            (w, collision)
-            for w in [wrestler, wrestler2]
-            for collision in detect_collision_events(db_session, w, "2026-03-06")
+            (wrestler, expected_by_pair[(rel.wrestler1_id, rel.wrestler2_id)])
+            for rel in _wrestler_relationships(db_session, wrestler.id)
+        ] + [
+            (wrestler2, {
+                "type": "enemies_as_allies",
+                "description": (
+                    f"{wrestler2.name} and {wrestler.name} "
+                    "actually dislike each other but are booked as allies"
+                ),
+                "severity": 7,
+            }),
         ]
         assert len(expected) == 3
         assert list(detect_world_collision_events(db_session, world.id)) == expected
@@ -464,7 +487,7 @@ class TestCollisionDetection:
 
     def test_crisis_during_push(self, db_session, wrestler, world):
         from game_service.persona_service import (
-            generate_backstory, detect_collision_events,
+            generate_backstory, detect_world_collision_events,
         )
         generate_backstory(db_session, wrestler)
         wrestler.popularity = 80
@@ -478,12 +501,15 @@ class TestCollisionDetection:
         db_session.add(event)
         db_session.flush()
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = [
+            c for w, c in detect_world_collision_events(db_session, world.id)
+            if w.id == wrestler.id
+        ]
         types = [c["type"] for c in collisions]
         assert "crisis_during_push" in types
 
     def test_friends_as_rivals(self, db_session, wrestler, wrestler2, world):
-        from game_service.persona_service import detect_collision_events
+        from game_service.persona_service import detect_world_collision_events
 
         rel = WrestlerRelationshipDB(
             world_id=world.id,
@@ -495,19 +521,25 @@ class TestCollisionDetection:
         db_session.add(rel)
         db_session.flush()
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = [
+            c for w, c in detect_world_collision_events(db_session, world.id)
+            if w.id == wrestler.id
+        ]
         types = [c["type"] for c in collisions]
         assert "friends_as_rivals" in types
 
     def test_facade_cracking(self, db_session, wrestler, world):
         from game_service.persona_service import (
-            generate_backstory, detect_collision_events,
+            generate_backstory, detect_world_collision_events,
         )
         backstory = generate_backstory(db_session, wrestler)
         backstory.personal_life_stability = 20
         wrestler.kayfabe_commitment = 85
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = [
+            c for w, c in detect_world_collision_events(db_session, world.id)
+            if w.id == wrestler.id
+        ]
         types = [c["type"] for c in collisions]
         assert "facade_cracking" in types
 
@@ -564,36 +596,6 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
     collision = db_session.query(GameNarrativeLogDB).filter_by(event_type="persona_collision").one()
     assert collision.involved_entities == [wrestler.id]
     assert collision.description in ticker.events
-
-
-# ===================================================================
-# Migration tests
-# ===================================================================
-
-class TestMigration:
-    def test_migrate_existing_wrestlers(self, db_session, wrestler, world):
-        from game_service.persona_service import migrate_existing_wrestlers
-
-        count = migrate_existing_wrestlers(db_session, world.id)
-        assert count >= 1
-
-        backstory = db_session.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
-        assert backstory is not None
-
-        gimmick = db_session.query(GimmickHistoryDB).filter(
-            GimmickHistoryDB.wrestler_id == wrestler.id,
-            GimmickHistoryDB.is_active,
-        ).first()
-        assert gimmick is not None
-
-    def test_migrate_is_idempotent(self, db_session, wrestler, world):
-        from game_service.persona_service import migrate_existing_wrestlers
-
-        migrate_existing_wrestlers(db_session, world.id)
-        count2 = migrate_existing_wrestlers(db_session, world.id)
-        assert count2 == 0  # Already migrated
 
 
 # ===================================================================

@@ -1,0 +1,1 @@
+- **Alerts open in the right world.** Opening an alert from another world now switches to that world and your player there before opening the linked screen.

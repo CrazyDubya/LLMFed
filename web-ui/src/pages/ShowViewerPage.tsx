@@ -15,7 +15,9 @@ import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import { linesBySpot } from '../utils/commentary';
+import { formatDollars } from '../utils/currency';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
@@ -433,9 +435,12 @@ export default function ShowViewerPage() {
                               <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
-                                  <p className="text-xs text-gray-500">
-                                    On the call: {booth.team.pbp.name} and {booth.team.color.name}
-                                  </p>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="text-xs text-gray-500">
+                                      On the call: {booth.team.pbp.name} and {booth.team.color.name}
+                                    </p>
+                                    <ProvenanceBadge source={booth.source} />
+                                  </div>
                                   {booth.intro.map((line, i) => (
                                     <p key={i} className="text-gray-300">
                                       <span className="font-semibold text-sky-300">{line.name}:</span> {line.line}
@@ -590,14 +595,14 @@ export default function ShowViewerPage() {
                 <div>
                   <span className="text-gray-400">Gate Revenue</span>
                   <div className="text-2xl text-green-400 font-bold">
-                    ${showData.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    {formatDollars(showData.gate_revenue)}
                   </div>
                 </div>
               )}
               {showData.venue_cost != null && (
                 <div>
                   <span className="text-gray-400">Room Cost</span>
-                  <div className="text-2xl text-white font-bold">${showData.venue_cost.toLocaleString()}</div>
+                  <div className="text-2xl text-white font-bold">{formatDollars(showData.venue_cost)}</div>
                 </div>
               )}
               {showData.tv_rating && (

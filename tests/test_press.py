@@ -255,7 +255,7 @@ def test_ai_press_answers_replay_the_same_from_the_same_seed():
 
 
 def test_writers_reword_questions_in_their_own_voice_when_the_world_allows(db, monkeypatch):
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     world, fed = _seed(db)
     press.ensure_reporters(db, world)
@@ -269,7 +269,7 @@ def test_writers_reword_questions_in_their_own_voice_when_the_world_allows(db, m
                 "HECKLE: " + "x" * 300)
 
     monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "press")
-    monkeypatch.setattr(character_agent, "_llm_call", fake_call)
+    monkeypatch.setattr(llm_client, "llm_call", fake_call)
     press.tick(db, world, world.current_game_date, _log)
     conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
     qs = {q["id"]: q for q in conf.questions}
@@ -282,13 +282,13 @@ def test_writers_reword_questions_in_their_own_voice_when_the_world_allows(db, m
 
 
 def test_a_rewording_that_drops_a_name_keeps_the_template(db, monkeypatch):
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     world, fed = _seed(db)
     press.ensure_reporters(db, world)
     show, a, b = _ppv(db, world, fed)
     monkeypatch.setattr(llm_policy, "allowed", lambda feature: True)
-    monkeypatch.setattr(character_agent, "_llm_call", lambda *a_, **k: "MAIN: What's next for the champ?")
+    monkeypatch.setattr(llm_client, "llm_call", lambda *a_, **k: "MAIN: What's next for the champ?")
     press.tick(db, world, world.current_game_date, _log)
     conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
     main = next(q for q in conf.questions if q["id"] == "main")
@@ -296,12 +296,12 @@ def test_a_rewording_that_drops_a_name_keeps_the_template(db, monkeypatch):
 
 
 def test_no_llm_means_template_questions(db, monkeypatch):
-    from game_service import character_agent
+    from game_service import llm_client
 
     world, fed = _seed(db)
     press.ensure_reporters(db, world)
     show, a, _ = _ppv(db, world, fed)
-    monkeypatch.setattr(character_agent, "_llm_call", lambda *a_, **k: pytest.fail("no LLM call expected"))
+    monkeypatch.setattr(llm_client, "llm_call", lambda *a_, **k: pytest.fail("no LLM call expected"))
     press.tick(db, world, world.current_game_date, _log)
     conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
     assert conf.questions[0]["text"].startswith(f"{a.name} won the main event")

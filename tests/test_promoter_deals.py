@@ -567,3 +567,118 @@ def test_a_joint_supershow_is_booked_by_both_promoters(api):
                         json={"segment_order": order[::-1]}).status_code == 403
     assert client.delete(f"/game/shows/big/segments/{guest_segment['id']}",
                          headers=tokens["away"]).status_code == 204
+
+
+def test_promoter_cannot_book_rival_federation_wrestlers(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _show(db, "away1", fed="away")
+        _show(db, "away2", fed="away", date="2026-04-12")
+        _wrestler(db, "cy", "away")
+
+    match_resp = client.post("/game/shows/away1/matches", headers=tokens["away"], json={
+        "participant_ids": ["bo", "ace"],
+        "match_type": "singles",
+        "planned_winner_id": "bo",
+    })
+    assert match_resp.status_code == 400, match_resp.text
+    assert "active contract" in match_resp.json()["message"]
+
+    promo_speaker = client.post("/game/shows/away1/promos", headers=tokens["away"], params={"wrestler_id": "ace"})
+    assert promo_speaker.status_code == 400, promo_speaker.text
+    assert "active contract" in promo_speaker.json()["message"]
+
+    promo_target = client.post(
+        "/game/shows/away1/promos", headers=tokens["away"],
+        params={"wrestler_id": "bo", "target_wrestler_id": "ace"},
+    )
+    assert promo_target.status_code == 400, promo_target.text
+    assert "active contract" in promo_target.json()["message"]
+
+    draft_match = client.post("/game/shows/away2/card-draft/book", headers=tokens["away"], json={
+        "segments": [
+            {"kind": "match", "participant_ids": ["bo", "ace"], "match_type": "singles"},
+            {"kind": "promo", "wrestler_id": "ace"},
+        ],
+    })
+    assert draft_match.status_code == 409, draft_match.text
+    assert "active contract" in draft_match.json()["message"]
+
+    draft_promo = client.post("/game/shows/away2/card-draft/book", headers=tokens["away"], json={
+        "segments": [
+            {"kind": "match", "participant_ids": ["bo", "cy"], "match_type": "singles"},
+            {"kind": "promo", "wrestler_id": "ace"},
+        ],
+    })
+    assert draft_promo.status_code == 409, draft_promo.text
+    assert "active contract" in draft_promo.json()["message"]
+    with sessions() as db:
+        assert db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id.in_(["away1", "away2"])).count() == 0
+
+    own_match = client.post("/game/shows/away1/matches", headers=tokens["away"], json={
+        "participant_ids": ["bo", "cy"], "match_type": "singles",
+    })
+    assert own_match.status_code == 201, own_match.text
+    own_promo = client.post("/game/shows/away1/promos", headers=tokens["away"], params={"wrestler_id": "bo"})
+    assert own_promo.status_code == 201, own_promo.text
+    own_draft = client.post("/game/shows/away2/card-draft/book", headers=tokens["away"], json={
+        "segments": [
+            {"kind": "match", "participant_ids": ["bo", "cy"], "match_type": "singles"},
+            {"kind": "promo", "wrestler_id": "bo"},
+        ],
+    })
+    assert own_draft.status_code == 200, own_draft.text
+    assert len(own_draft.json()["segments"]) == 2
+
+
+def test_loaned_wrestler_can_be_booked_by_borrower_only(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _show(db, "home-show", fed="home")
+        _show(db, "away-show", fed="away")
+        _wrestler(db, "dee", "home")
+        deal = deals.propose_loan(db, _w(db), "home", "away", "ace", 2)
+        deals.accept(db, deal, _w(db), Feed().log)
+
+    assert client.post("/game/shows/away-show/matches", headers=tokens["away"], json={
+        "participant_ids": ["bo", "ace"], "match_type": "singles",
+    }).status_code == 201
+    assert client.post(
+        "/game/shows/away-show/promos", headers=tokens["away"], params={"wrestler_id": "ace"},
+    ).status_code == 201
+
+    assert client.post("/game/shows/home-show/matches", headers=tokens["home"], json={
+        "participant_ids": ["ace", "dee"], "match_type": "singles",
+    }).status_code == 400
+    assert client.post(
+        "/game/shows/home-show/promos", headers=tokens["home"], params={"wrestler_id": "ace"},
+    ).status_code == 400
+
+
+def test_joint_supershow_enforces_each_promoters_own_roster(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _supershow(db, segments_each=3)
+        _wrestler(db, "cy", "away")
+        _wrestler(db, "dee", "home")
+
+    assert client.post("/game/shows/big/matches", headers=tokens["away"], json={
+        "participant_ids": ["bo", "ace"], "match_type": "singles",
+    }).status_code == 400
+    assert client.post(
+        "/game/shows/big/promos", headers=tokens["away"], params={"wrestler_id": "ace"},
+    ).status_code == 400
+    assert client.post("/game/shows/big/matches", headers=tokens["home"], json={
+        "participant_ids": ["ace", "bo"], "match_type": "singles",
+    }).status_code == 400
+    assert client.post(
+        "/game/shows/big/promos", headers=tokens["home"], params={"wrestler_id": "bo"},
+    ).status_code == 400
+
+    assert client.post("/game/shows/big/matches", headers=tokens["away"], json={
+        "participant_ids": ["bo", "cy"], "match_type": "singles",
+    }).status_code == 201
+    assert client.post("/game/shows/big/matches", headers=tokens["home"], json={
+        "participant_ids": ["ace", "dee"], "match_type": "singles",
+    }).status_code == 201
+

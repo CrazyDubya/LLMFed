@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type CareerView } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { careerLabel, isCareer } from '../utils/career';
 
@@ -126,7 +127,7 @@ export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerM
 
           <div className={box}>
             <p className="text-xs text-gray-400">
-              Side gigs: <span className="text-gray-200">${career.side_earnings.toLocaleString()}</span> earned so far
+              Side gigs: <span className="text-gray-200">{formatDollars(career.side_earnings)}</span> earned so far
               {career.can_gig_from && <> · next one from {career.can_gig_from}</>}
             </p>
             <div className="flex flex-wrap gap-1">

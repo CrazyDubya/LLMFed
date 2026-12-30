@@ -75,7 +75,8 @@ def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds)
             prompts.append(kwargs['system_message'])
             raise RuntimeError('unavailable')
 
-    monkeypatch.setattr(agency, '_get_llm', lambda: BrokenLLM())
+    from game_service import llm_client
+    monkeypatch.setattr(llm_client, '_get_llm', lambda: BrokenLLM())
     event.listen(db.bind, 'before_cursor_execute', record)
     try:
         events = agency.tick_character_agency(db, 'world', '2026-01-01')

@@ -14,7 +14,7 @@ from api_gateway.security import get_current_user, TokenData
 from api_gateway.show_views import show_view
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
-    MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest,
+    MatchResultResponse, ShowMatchResult, PromoWrestlerSummary, AngleBookingRequest, SegmentUpdateRequest,
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
@@ -28,6 +28,7 @@ from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, book_angle_segment as svc_book_angle_segment, get_show_card, get_card_promo_people,
     remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
+    update_segment as svc_update_segment,
 )
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,14 @@ def _serialize_segments(
             response.promo_speaker = PromoWrestlerSummary.model_validate(speaker)
             if target:
                 response.promo_target = PromoWrestlerSummary.model_validate(target)
+        if segment.match is not None:
+            response.match_type = segment.match.match_type
+            response.stipulation = segment.match.stipulation
+            response.is_title_match = bool(segment.match.is_title_match)
+            response.championship_id = segment.match.championship_id
+            if can_book or segment.match.is_completed:
+                response.planned_finish = segment.match.finish_type
+                response.planned_winner_id = segment.match.winner_id
         if segment.angle:
             _fill_angle_cast(db, segment, response, can_book=can_book)
         responses.append(response)
@@ -319,6 +328,43 @@ def api_reorder_card(
     )
 
 
+@router.patch("/shows/{show_id}/segments/{segment_id}", response_model=ShowSegmentResponse)
+def api_update_segment(
+    show_id: str,
+    segment_id: str,
+    data: SegmentUpdateRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Update an uncompleted match, promo, or angle segment in place."""
+    show = _get_show_or_404(db, show_id)
+    side = _booking_side(db, current_user.user_id, show)
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    if segment is not None and promoter_deal_service.joint_deal(db, show.id) is not None:
+        booked_by = segment.booked_by_federation_id or show.federation_id
+        if booked_by != side:
+            raise HTTPException(status_code=403, detail="That segment is on the other promoter's half of the card.")
+    elif side != show.federation_id:
+        raise HTTPException(status_code=403, detail="You do not control this federation")
+
+    try:
+        updated = svc_update_segment(
+            db, show_id, segment_id,
+            data.model_dump(include=data.model_fields_set),
+            fields_set=data.model_fields_set,
+            title_federation_id=side,
+        )
+    except ValueError as e:
+        db.rollback()
+        _handle_value_error(e)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Segment not found on this show")
+
+    db.commit()
+    loaded = next((s for s in get_show_card(db, show_id) if s.id == segment_id), updated)
+    return _serialize_segments(db, show, [loaded], can_book=True)[0]
+
+
 @router.delete("/shows/{show_id}/segments/{segment_id}", status_code=204)
 def api_remove_segment(
     show_id: str,
@@ -383,6 +429,7 @@ def api_book_match(
             ),
             slot_id=data.slot_id,
             title_federation_id=side,
+            booked_by_federation_id=side,
         )
         if data.stakes:
             stakes_service.attach(db, db.get(MatchDB, seg.match_id), data.stakes)
@@ -401,7 +448,7 @@ def api_book_match(
             seg.booked_by_federation_id = side
         db.commit()
         db.refresh(seg)
-        return ShowSegmentResponse.model_validate(seg)
+        return _serialize_segments(db, show, [seg])[0]
     except ValueError as e:
         _handle_value_error(e)
 

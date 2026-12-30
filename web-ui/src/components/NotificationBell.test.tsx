@@ -3,10 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type NotificationInbox } from '../api/client';
+import { AuthProvider } from '../context/AuthContext';
+import { GameProvider, useGame } from '../context/GameContext';
 import NotificationBell from './NotificationBell';
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -21,20 +24,34 @@ const inbox = (over: Partial<NotificationInbox> = {}): NotificationInbox => ({
   ...over,
 });
 
-function renderBell() {
+function TalentScreen() {
+  const { worldId, federationId } = useGame();
+  return <><p>Talent screen</p><p>{worldId} / {federationId}</p></>;
+}
+
+function renderBell(worldId = 'w') {
+  localStorage.setItem('worldId', worldId);
+  localStorage.setItem('playerId', 'original-player');
+  localStorage.setItem('playerType', 'promoter');
+  localStorage.setItem('federationId', 'original-fed');
   return render(
-    <MemoryRouter initialEntries={['/promoter']}>
-      <Routes>
-        <Route path="/promoter" element={<NotificationBell />} />
-        <Route path="/promoter/talent-offers" element={<p>Talent screen</p>} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <GameProvider>
+        <MemoryRouter initialEntries={['/promoter']}>
+          <Routes>
+            <Route path="/promoter" element={<NotificationBell />} />
+            <Route path="/promoter/talent-offers" element={<TalentScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </GameProvider>
+    </AuthProvider>,
   );
 }
 
 it('shows how many alerts are new and opens one where it points', async () => {
   vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
   const read = vi.spyOn(api, 'markNotificationsRead').mockResolvedValue({ marked: 1 });
+  const getPlayer = vi.spyOn(api, 'getMyPlayer');
   renderBell();
 
   fireEvent.click(await screen.findByRole('button', { name: 'Alerts, 2 new' }));
@@ -42,6 +59,53 @@ it('shows how many alerts are new and opens one where it points', async () => {
   fireEvent.click(screen.getByText('A rival made Ace an offer'));
   expect(read).toHaveBeenCalledWith(['a']);
   expect(await screen.findByText('Talent screen')).toBeDefined();
+  expect(screen.getByText('w / original-fed')).toBeDefined();
+  expect(getPlayer).not.toHaveBeenCalled();
+});
+
+it('opens a cross-world alert in the world and federation it came from', async () => {
+  vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
+  vi.spyOn(api, 'markNotificationsRead').mockResolvedValue({ marked: 1 });
+  const getPlayer = vi.spyOn(api, 'getMyPlayer').mockResolvedValue({
+    id: 'alert-player', player_type: 'promoter', federation_id: 'alert-fed',
+  });
+  renderBell('original-world');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Alerts, 2 new' }));
+  fireEvent.click(screen.getByText('A rival made Ace an offer'));
+
+  expect(await screen.findByText('Talent screen')).toBeDefined();
+  expect(screen.getByText('w / alert-fed')).toBeDefined();
+  expect(getPlayer).toHaveBeenCalledWith('w');
+});
+
+it('does not open a cross-world alert in the current world if the lookup fails', async () => {
+  vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
+  vi.spyOn(api, 'markNotificationsRead').mockResolvedValue({ marked: 1 });
+  vi.spyOn(api, 'getMyPlayer').mockRejectedValue(new Error('No player found in this world'));
+  renderBell('original-world');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Alerts, 2 new' }));
+  fireEvent.click(screen.getByText('A rival made Ace an offer'));
+
+  expect(await screen.findByText('Could not open the world for this alert.')).toBeDefined();
+  expect(screen.queryByText('Talent screen')).toBeNull();
+  expect(localStorage.getItem('worldId')).toBe('original-world');
+});
+
+it('marks an alert without a destination read without switching worlds', async () => {
+  const get = vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
+  const read = vi.spyOn(api, 'markNotificationsRead').mockResolvedValue({ marked: 1 });
+  const getPlayer = vi.spyOn(api, 'getMyPlayer');
+  renderBell('original-world');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Alerts, 2 new' }));
+  fireEvent.click(screen.getByText('Away proposed a loan'));
+
+  expect(read).toHaveBeenCalledWith(['b']);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(getPlayer).not.toHaveBeenCalled();
+  expect(localStorage.getItem('worldId')).toBe('original-world');
 });
 
 it('marks everything read', async () => {

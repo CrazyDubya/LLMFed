@@ -1,0 +1,1 @@
+- **Upcoming shows:** Shows Hub and the Watch archive now list upcoming shows earliest first, so the next show is at the top. Completed shows still appear newest first.

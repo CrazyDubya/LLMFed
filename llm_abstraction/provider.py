@@ -203,35 +203,6 @@ def _retry_with_backoff(
     raise last_exc  # type: ignore[misc]
 
 
-async def _async_retry_with_backoff(
-    fn,
-    max_retries: int = 3,
-    base_delay: float = 1.0,
-    max_delay: float = 30.0,
-    retryable_exceptions: tuple = (Exception,),
-):
-    """Call async *fn* with exponential backoff using ``asyncio.sleep``
-    so the event loop is never blocked."""
-    import asyncio
-
-    last_exc = None
-    for attempt in range(max_retries + 1):
-        try:
-            return await fn()
-        except retryable_exceptions as e:
-            last_exc = e
-            if isinstance(_classify_llm_error(e), LLMPermanentError):
-                break  # auth/config errors: retrying cannot help
-            if attempt == max_retries:
-                break
-            delay = min(base_delay * (2**attempt), max_delay)
-            logger.warning(
-                "Async retry %d/%d after %.1fs: %s", attempt + 1, max_retries, delay, e
-            )
-            await asyncio.sleep(delay)
-    raise last_exc  # type: ignore[misc]
-
-
 # ---------------------------------------------------------------------------
 # Provider base
 # ---------------------------------------------------------------------------
@@ -300,9 +271,22 @@ class LLMProviderBase(ABC):
             None, lambda: self.generate(messages, temperature, max_tokens, **kwargs)
         )
 
+    provider_id: str = "unknown"
+
     @abstractmethod
     def validate_config(self) -> bool:
         """Validate that the provider is properly configured."""
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        """Lightweight live reachability probe that spends zero generation tokens."""
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": self.validate_config(),
+            "reachable": False,
+            "latency_ms": None,
+            "detail": "Connectivity check not implemented",
+        }
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         """The most this call could cost, in USD, before it is sent.
@@ -317,8 +301,36 @@ class LLMProviderBase(ABC):
 # ---------------------------------------------------------------------------
 
 
+def _probe_http_get(
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 5.0,
+) -> tuple[bool, float, Optional[str]]:
+    """Run a bounded HTTP GET connectivity probe without leaking secrets."""
+    import httpx
+
+    bounded_timeout = min(max(float(timeout), 0.1), 5.0)
+    t0 = time.monotonic()
+    try:
+        response = httpx.get(url, headers=headers or {}, timeout=bounded_timeout)
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        if response.status_code == 200:
+            return True, latency_ms, None
+        if response.status_code in (401, 403):
+            return False, latency_ms, f"Authentication failed (HTTP {response.status_code})"
+        return False, latency_ms, f"HTTP {response.status_code}"
+    except httpx.TimeoutException:
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        return False, latency_ms, "Connection timed out"
+    except Exception as exc:
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        return False, latency_ms, f"{type(exc).__name__}: connection failed"
+
+
 class OpenAIProvider(LLMProviderBase):
     """OpenAI API provider (also works for any OpenAI-compatible endpoint)."""
+
+    provider_id = "openai"
 
     def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
         super().__init__(model, **kwargs)
@@ -342,6 +354,28 @@ class OpenAIProvider(LLMProviderBase):
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        if not self.api_key and not self.free:
+            return {
+                "provider": self.provider_id,
+                "model": self.model,
+                "configured": False,
+                "reachable": False,
+                "latency_ms": None,
+                "detail": "OPENAI_API_KEY not set",
+            }
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        url = f"{self.api_base.rstrip('/')}/models"
+        reachable, latency_ms, detail = _probe_http_get(url, headers=headers, timeout=timeout)
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": True,
+            "reachable": reachable,
+            "latency_ms": latency_ms,
+            "detail": detail,
+        }
 
     def generate(
         self,
@@ -449,6 +483,8 @@ class OpenAIProvider(LLMProviderBase):
 class OllamaProvider(LLMProviderBase):
     """Ollama local LLM provider."""
 
+    provider_id = "ollama"
+
     def __init__(self, model: str, **kwargs):
         super().__init__(model, **kwargs)
         self.api_base = kwargs.get("api_base") or os.getenv(
@@ -463,6 +499,18 @@ class OllamaProvider(LLMProviderBase):
             return response.status_code == 200
         except Exception:
             return False
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        url = f"{self.api_base.rstrip('/')}/api/tags"
+        reachable, latency_ms, detail = _probe_http_get(url, timeout=timeout)
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": True,
+            "reachable": reachable,
+            "latency_ms": latency_ms,
+            "detail": detail,
+        }
 
     def generate(
         self,
@@ -546,6 +594,8 @@ def _token_count(usage: Any, name: str) -> int:
 class AnthropicProvider(LLMProviderBase):
     """Anthropic Claude API provider."""
 
+    provider_id = "anthropic"
+
     def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
@@ -561,6 +611,32 @@ class AnthropicProvider(LLMProviderBase):
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        if not self.api_key:
+            return {
+                "provider": self.provider_id,
+                "model": self.model,
+                "configured": False,
+                "reachable": False,
+                "latency_ms": None,
+                "detail": "ANTHROPIC_API_KEY not set",
+            }
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        reachable, latency_ms, detail = _probe_http_get(
+            "https://api.anthropic.com/v1/models", headers=headers, timeout=timeout
+        )
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": True,
+            "reachable": reachable,
+            "latency_ms": latency_ms,
+            "detail": detail,
+        }
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         # The request below sends max_tokens or 1024, so that is the output cap.
@@ -717,12 +793,39 @@ class AnthropicProvider(LLMProviderBase):
 class GeminiProvider(LLMProviderBase):
     """Google Gemini API provider."""
 
+    provider_id = "gemini"
+
     def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("GOOGLE_API_KEY")
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        if not self.api_key:
+            return {
+                "provider": self.provider_id,
+                "model": self.model,
+                "configured": False,
+                "reachable": False,
+                "latency_ms": None,
+                "detail": "GOOGLE_API_KEY not set",
+            }
+        headers = {"x-goog-api-key": self.api_key}
+        reachable, latency_ms, detail = _probe_http_get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers=headers,
+            timeout=timeout,
+        )
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": True,
+            "reachable": reachable,
+            "latency_ms": latency_ms,
+            "detail": detail,
+        }
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         return worst_case_cost(self.model, estimate_prompt_tokens(messages),
@@ -841,8 +944,20 @@ class FakeProvider(LLMProviderBase):
         # Tests flip this to act like a paid model the price table can't price.
         self.price_known: bool = True
 
+    provider_id = "fake"
+
     def validate_config(self) -> bool:
         return True
+
+    def check_connectivity(self, timeout: float = 5.0) -> Dict[str, Any]:
+        return {
+            "provider": self.provider_id,
+            "model": self.model,
+            "configured": True,
+            "reachable": True,
+            "latency_ms": 0.0,
+            "detail": "Offline fake provider",
+        }
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         return self.cost_per_call
@@ -1072,6 +1187,9 @@ def _check_spend_guards(worst_case_usd: float) -> None:
 # ---------------------------------------------------------------------------
 
 
+DEFAULT_FALLBACK_PROVIDERS: List[str] = ["ollama", "openai", "anthropic", "gemini"]
+
+
 class LLMAbstraction:
     """
     Main LLM abstraction interface.
@@ -1091,10 +1209,15 @@ class LLMAbstraction:
         # reads its own setting (OPENAI_MODEL, ANTHROPIC_MODEL, GEMINI_MODEL,
         # OLLAMA_MODEL), see llm_abstraction.pricing.MODEL_SETTINGS.
         self._model_override = model
-        self.model = model or default_model(
-            provider if provider != "auto" else (fallback_providers or ["ollama", "openai"])[0]
+        resolved_fallbacks = (
+            list(fallback_providers)
+            if fallback_providers is not None
+            else list(DEFAULT_FALLBACK_PROVIDERS)
         )
-        self.fallback_providers = fallback_providers or ["ollama", "openai"]
+        self.model = model or default_model(
+            provider if provider != "auto" else resolved_fallbacks[0]
+        )
+        self.fallback_providers = resolved_fallbacks
         self.config = kwargs
         self.budget = TokenBudget()
         self._provider_instance = None
@@ -1104,18 +1227,36 @@ class LLMAbstraction:
 
     @property
     def provider(self) -> LLMProviderBase:
-        if getattr(self, "_provider_instance", None) is None:
-            with getattr(self, "_provider_lock", threading.Lock()):
-                if getattr(self, "_provider_instance", None) is None:
-                    try:
-                        self._provider_instance = self._initialize_provider()
-                    except Exception as e:
-                        raise LLMPermanentError(f"Failed to initialize provider: {e}") from e
-        return self._provider_instance
+        lock = getattr(self, "_provider_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._provider_lock = lock
+        with lock:
+            instance = getattr(self, "_provider_instance", None)
+        if instance is not None:
+            return instance
+
+        try:
+            initialized = self._initialize_provider()
+        except Exception as e:
+            raise LLMPermanentError(f"Failed to initialize provider: {e}") from e
+
+        with lock:
+            existing = getattr(self, "_provider_instance", None)
+            if existing is None:
+                self._provider_instance = initialized
+                self.model = getattr(initialized, "model", self.model)
+                return initialized
+            return existing
 
     @provider.setter
     def provider(self, value: LLMProviderBase) -> None:
-        self._provider_instance = value
+        lock = getattr(self, "_provider_lock", None)
+        if lock is not None:
+            with lock:
+                self._provider_instance = value
+        else:
+            self._provider_instance = value
 
     def _initialize_provider(self) -> LLMProviderBase:
         if self.provider_name == "auto":
@@ -1145,9 +1286,7 @@ class LLMAbstraction:
                 f"Available: {list(_PROVIDER_REGISTRY.keys())}"
             )
         model = getattr(self, "_model_override", None) or default_model(provider_name)
-        instance = cls(model, **self.config)
-        self.model = instance.model
-        return instance
+        return cls(model, **self.config)
 
     def _worst_case(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         """The most this call could cost. A provider plugged in from outside may not
@@ -1313,3 +1452,61 @@ def reset_llm() -> None:
     global _default_llm
     with _default_llm_lock:
         _default_llm = None
+
+
+def probe_providers(timeout: float = 5.0) -> Dict[str, Any]:
+    """Probe configured LLM providers for live reachability without spending tokens."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    bounded_timeout = min(max(float(timeout), 0.1), 5.0)
+    configured = (os.getenv("LLMFED_LLM_PROVIDER", "auto") or "auto").strip().lower()
+    if configured == "auto":
+        names = list(DEFAULT_FALLBACK_PROVIDERS)
+    elif configured in _PROVIDER_REGISTRY:
+        names = [configured]
+    else:
+        return {
+            "configured_provider": configured,
+            "active_provider": None,
+            "ok": False,
+            "providers": [
+                {
+                    "provider": configured,
+                    "model": "",
+                    "configured": False,
+                    "reachable": False,
+                    "latency_ms": None,
+                    "detail": f"Unknown provider: {configured}",
+                }
+            ],
+        }
+
+    def _probe_one(name: str) -> Dict[str, Any]:
+        cls = _PROVIDER_REGISTRY[name]
+        try:
+            instance = cls(default_model(name))
+            return instance.check_connectivity(timeout=bounded_timeout)
+        except Exception as exc:
+            return {
+                "provider": name,
+                "model": default_model(name),
+                "configured": False,
+                "reachable": False,
+                "latency_ms": None,
+                "detail": f"{type(exc).__name__}: probe failed",
+            }
+
+    if len(names) == 1:
+        results = [_probe_one(names[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            futures = [pool.submit(_probe_one, name) for name in names]
+            results = [f.result() for f in futures]
+
+    active = next((r["provider"] for r in results if r.get("reachable")), None)
+    return {
+        "configured_provider": configured,
+        "active_provider": active,
+        "ok": active is not None,
+        "providers": results,
+    }

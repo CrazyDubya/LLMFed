@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from game_service import angle_service
 from models.db_models import Base
 from models.game_models import (
-    GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, ShowDB, ShowSegmentDB,
+    ContractDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, ShowDB, ShowSegmentDB,
     StorylineDB, StorylineParticipantDB, WorldDB, WrestlerStatsDB,
 )
 from tests.test_booking_routes import booking_client  # noqa: F401 — shared fixture
@@ -126,6 +126,10 @@ def test_angle_route_rejects_bad_casts(booking_client, kind, target, message):  
 def test_booked_attack_shows_on_the_card_and_runs_with_the_show(booking_client):  # noqa: F811
     b = booking_client
     a_id, t_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        for wid in (a_id, t_id):
+            db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id,
+                              wrestler_id=wid, start_date="2026-01-01"))
     show = b.client.post(f"/game/federations/{b.federation_id}/shows",
                          json={"name": "Same-day show", "game_date": "2026-01-04"}).json()
     match = b.client.post(f"/game/shows/{show['id']}/matches", json={"participant_ids": [b.bench_id, b.roster_ids[3]]})
@@ -149,3 +153,66 @@ def test_booked_attack_shows_on_the_card_and_runs_with_the_show(booking_client):
         assert db.get(GameWrestlerDB, t_id).condition < 70
         assert db.query(GameNarrativeLogDB).filter_by(event_type="angle_attack").count() == 1
         assert db.query(ShowSegmentDB).filter_by(show_id=show["id"], segment_type="angle").one().angle["kind"] == "attack"
+
+
+def test_angle_route_rejects_rival_federation_wrestlers(booking_client):  # noqa: F811
+    b = booking_client
+    w_a1_id, w_a_debut_id, w_b1_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
+    with b.sessions.begin() as db:
+        rival = GameFederationDB(world_id=b.world_id, name="Rival Fed")
+        db.add(rival)
+        db.flush()
+        db.add_all([
+            ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=w_a1_id, start_date="2026-01-01"),
+            ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=w_a_debut_id, start_date="2026-01-01"),
+            ContractDB(world_id=b.world_id, federation_id=rival.id, wrestler_id=w_b1_id, start_date="2026-01-01"),
+        ])
+
+    r1 = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "attack", "wrestler_id": w_a1_id, "target_wrestler_id": w_b1_id, "surprise": False,
+    })
+    r2 = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "attack", "wrestler_id": w_a_debut_id, "target_wrestler_id": w_b1_id, "surprise": True,
+    })
+    r3 = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "attack", "wrestler_id": w_b1_id, "target_wrestler_id": w_a1_id, "surprise": False,
+    })
+    assert r1.status_code == 400, r1.text
+    assert r2.status_code == 400, r2.text
+    assert r3.status_code == 400, r3.text
+    assert "active roster" in r1.json()["message"]
+    assert "active roster" in r2.json()["message"]
+    assert "active roster" in r3.json()["message"]
+
+
+def test_angle_route_allows_loaned_in_and_rejects_loaned_out_wrestler(booking_client):  # noqa: F811
+    b = booking_client
+    home_id, loaned_in_id, loaned_out_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
+    with b.sessions.begin() as db:
+        partner = GameFederationDB(world_id=b.world_id, name="Partner Fed")
+        db.add(partner)
+        db.flush()
+        db.add_all([
+            ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=home_id, start_date="2026-01-01"),
+            # Loaned in: lender contract is "loaned", borrowing federation holds active stand-in contract
+            ContractDB(world_id=b.world_id, federation_id=partner.id, wrestler_id=loaned_in_id,
+                       status="loaned", start_date="2026-01-01"),
+            ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=loaned_in_id,
+                       status="active", start_date="2026-01-04"),
+            # Loaned out: own contract is "loaned", partner holds active stand-in contract
+            ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=loaned_out_id,
+                       status="loaned", start_date="2026-01-01"),
+            ContractDB(world_id=b.world_id, federation_id=partner.id, wrestler_id=loaned_out_id,
+                       status="active", start_date="2026-01-04"),
+        ])
+
+    allowed = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "backstage", "wrestler_id": home_id, "target_wrestler_id": loaned_in_id,
+    })
+    assert allowed.status_code == 201, allowed.text
+
+    blocked = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "backstage", "wrestler_id": home_id, "target_wrestler_id": loaned_out_id,
+    })
+    assert blocked.status_code == 400, blocked.text
+    assert "active roster" in blocked.json()["message"]

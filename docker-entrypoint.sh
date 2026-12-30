@@ -6,12 +6,11 @@ echo "Waiting for database..."
 while ! python -c "
 import asyncio
 import sys
-from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy import text
+from agent_service.database import engine
 
 async def check_db():
     try:
-        engine = create_async_engine('$DATABASE_URL', echo=False)
         async with engine.connect() as conn:
             await conn.execute(text('SELECT 1'))
         await engine.dispose()
