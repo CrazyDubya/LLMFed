@@ -194,26 +194,85 @@ def test_cors_headers():
 
 
 def test_rate_limiting_decorator():
-    """Test that rate limiting decorator is applied."""
+    """Test that rate limiting is enforced on unauthenticated auth endpoints."""
     pytest.importorskip("slowapi")
+    from unittest.mock import patch
+    import uuid
+    from api_gateway.limiter import limiter
     from api_gateway.main import app
 
-    # This would require actual rate limit testing
-    # For now, verify the app has the limiter
     assert hasattr(app.state, 'limiter')
+    assert app.state.limiter is limiter
+
+    client = TestClient(app, base_url="http://localhost")
+    fake_hash = lambda p: f"test-hash:{p}"  # noqa: E731
+    fake_verify = lambda p, h: h == fake_hash(p)  # noqa: E731
+
+    with patch("api_gateway.routes.auth_routes.get_password_hash", fake_hash), patch(
+        "api_gateway.routes.auth_routes.verify_password", fake_verify
+    ):
+        # 1. /game/auth/register should return 429 once threshold (5/minute) is exceeded
+        limiter._storage.reset()
+        register_statuses = []
+        tokens = None
+        for i in range(20):
+            suffix = uuid.uuid4().hex[:8]
+            r = client.post("/game/auth/register", json={
+                "email": f"ratelimit-{suffix}-{i}@test.local",
+                "username": f"ratelimit_{suffix}_{i}",
+                "password": "TestPassword123!",
+            })
+            register_statuses.append(r.status_code)
+            if r.status_code == 201 and tokens is None:
+                tokens = r.json()
+        assert register_statuses[:5] == [201] * 5
+        assert 429 in register_statuses
+        assert register_statuses[5] == 429
+        assert tokens is not None
+
+        # 2. /game/auth/login should return 429 once threshold (10/minute) is exceeded
+        limiter._storage.reset()
+        login_statuses = []
+        for i in range(20):
+            r = client.post("/game/auth/login", json={
+                "username": tokens["user"]["username"],
+                "password": f"WrongPassword_{i}!",
+            })
+            login_statuses.append(r.status_code)
+        assert login_statuses[:10] == [401] * 10
+        assert 429 in login_statuses
+        assert login_statuses[10] == 429
+
+        # 3. /game/auth/refresh should return 429 once threshold (15/minute) is exceeded
+        limiter._storage.reset()
+        refresh_statuses = []
+        refresh_token = tokens["refresh_token"]
+        for _ in range(20):
+            r = client.post("/game/auth/refresh", json={"refresh_token": refresh_token})
+            refresh_statuses.append(r.status_code)
+        assert refresh_statuses[:15] == [200] * 15
+        assert 429 in refresh_statuses
+        assert refresh_statuses[15] == 429
+
+        # 4. Authenticated /game/auth/me remains unaffected by auth rate limits
+        me_resp = client.get(
+            "/game/auth/me",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        assert me_resp.status_code == 200
 
 
-def test_debug_endpoint_protection():
-    """Test that debug endpoint is protected."""
+def test_debug_endpoint_protection(monkeypatch):
+    """Test that debug endpoint requires admin and returns 404 when debug is disabled."""
     pytest.importorskip("slowapi")
     from unittest.mock import patch
     import uuid
     from api_gateway.main import app
-    import os
+    from api_gateway.security import get_current_user
 
     client = TestClient(app, base_url="http://localhost")
-    # engine/debug requires authentication; register a real user (DB
-    # revalidation in get_current_user needs an actual users-table row).
+    # engine/debug requires admin authentication; register a regular player first
+    # to confirm non-admins are rejected with 403 even before debug mode checks.
     with patch("api_gateway.routes.auth_routes.get_password_hash", lambda p: f"test-hash:{p}"):
         resp = client.post("/game/auth/register", json={
             "email": f"debug-endpoint-{uuid.uuid4().hex[:10]}@test.local",
@@ -223,20 +282,19 @@ def test_debug_endpoint_protection():
     client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
 
     # Ensure DEBUG_MODE is not set
-    original_debug = os.environ.get("DEBUG_MODE")
-    if "DEBUG_MODE" in os.environ:
-        del os.environ["DEBUG_MODE"]
+    monkeypatch.delenv("DEBUG_MODE", raising=False)
 
-    try:
-        response = client.get("/engine/debug")
+    assert client.get("/engine/debug").status_code == 403
 
-        # Should return 404 when debug is disabled
-        assert response.status_code == 404
-        assert "Endpoint not found" in str(response.content)
-    finally:
-        # Restore original value
-        if original_debug:
-            os.environ["DEBUG_MODE"] = original_debug
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user,
+        lambda: TokenData(user_id=resp.json()["user"]["id"], username="debug-admin", role="admin"),
+    )
+    response = client.get("/engine/debug")
+
+    # Should return 404 for admins when debug is disabled
+    assert response.status_code == 404
+    assert "Endpoint not found" in str(response.content)
 
 
 def test_token_expiration_configuration():
@@ -271,6 +329,64 @@ def test_token_response_model():
 
     assert token.access_token == "test_token"
     assert token.token_type == "bearer"
+
+
+def test_global_llm_usage_requires_admin(tmp_path, monkeypatch):
+    """GET /game/analytics/llm-usage must return 401 unauthenticated, 403 for non-admin roles, and 200 for admin."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+    from agent_service.database import get_db
+    from api_gateway.main import app
+    from models.core_models import UserDB
+    from models.db_models import Base
+
+    db_path = tmp_path / "llm_usage_auth.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine)
+    Base.metadata.create_all(engine)
+
+    with sessions.begin() as db:
+        for role in ("player", "viewer", "owner", "admin"):
+            db.add(UserDB(
+                id=f"user-{role}",
+                username=f"u_{role}",
+                email=f"{role}@example.test",
+                password_hash="unused",
+                role=role,
+            ))
+
+    async def override_db():
+        async with auth_sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+
+    try:
+        with TestClient(app, base_url="http://localhost") as client:
+            # Unauthenticated request -> 401
+            assert client.get("/game/analytics/llm-usage").status_code == 401
+
+            # Non-admin roles -> 403
+            for role in ("player", "viewer", "owner"):
+                token = create_access_token({"sub": f"user-{role}", "username": f"u_{role}", "role": role})
+                resp = client.get("/game/analytics/llm-usage", headers={"Authorization": f"Bearer {token}"})
+                assert resp.status_code == 403, f"Expected 403 for role={role}, got {resp.status_code}: {resp.text}"
+
+            # Admin role -> 200 with budget summary fields
+            admin_token = create_access_token({"sub": "user-admin", "username": "u_admin", "role": "admin"})
+            admin_resp = client.get("/game/analytics/llm-usage", headers={"Authorization": f"Bearer {admin_token}"})
+            assert admin_resp.status_code == 200, admin_resp.text
+            data = admin_resp.json()
+            assert "total_cost_usd" in data
+            assert "hard_limit_usd" in data
+            assert "soft_limit_usd" in data
+    finally:
+        import asyncio
+        asyncio.run(auth_engine.dispose())
+        engine.dispose()
 
 
 if __name__ == "__main__":
