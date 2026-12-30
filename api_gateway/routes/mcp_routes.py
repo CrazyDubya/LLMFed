@@ -25,6 +25,7 @@ import threading
 import time
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Dict, Optional
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 
@@ -126,7 +127,7 @@ async def mcp_endpoint(request: Request, db: Session = Depends(get_db_sync)) -> 
     client = LocalClient(request.app, request.headers.get("host", "localhost"), token, asyncio.get_running_loop())
     if _tool_threads is None:
         _tool_threads = anyio.CapacityLimiter(MAX_TOOL_CALLS)
-    reply = await anyio.to_thread.run_sync(llmfed_mcp.handle, client, message, limiter=_tool_threads)
+    reply = await anyio.to_thread.run_sync(partial(llmfed_mcp.handle, client, message), limiter=_tool_threads)
     return Response(status_code=202) if reply is None else JSONResponse(reply)
 
 
