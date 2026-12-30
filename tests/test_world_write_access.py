@@ -98,7 +98,8 @@ WRITE_CASES = [
 def test_world_write_access(world_client, method, path, payload, success, user):
     token = create_access_token({"sub": user})
     response = world_client.request(method, path, json=payload, headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code == (403 if user == "outsider" else success), response.text
+    allowed = user == "admin" or (user == "member" and path.endswith("/promos"))
+    assert response.status_code == (success if allowed else 403), response.text
 
 
 @pytest.mark.parametrize("resource", ["managers", "manager-bonds", "storylines"])
