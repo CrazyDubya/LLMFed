@@ -21,6 +21,11 @@ TABLES = ("agents", "federations")
 
 
 def upgrade() -> None:
+    if op.get_context().as_sql:
+        # Generating SQL offline: there is no database to look at.
+        for table in TABLES:
+            op.add_column(table, sa.Column("webhook_url", sa.String(), nullable=True))
+        return
     inspector = sa.inspect(op.get_bind())
     existing = set(inspector.get_table_names())
     for table in TABLES:
