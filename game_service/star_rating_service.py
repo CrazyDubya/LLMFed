@@ -8,7 +8,7 @@ A per-world note holds up to :data:`KEPT` ratings a person, the oldest going fir
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -44,12 +44,21 @@ def rate(db: Session, match: MatchDB, user_id: str, stars: Optional[float]) -> N
 
 def of(db: Session, match: MatchDB, user_id: str) -> Dict[str, Any]:
     """Your rating of a match next to the game's, and everybody's average once there are a few."""
-    everybody = _all(db, match.world_id)
-    given = [rows[match.id] for rows in everybody.values() if match.id in rows]
-    return {
-        "match_id": match.id, "yours": everybody.get(user_id, {}).get(match.id), "game": match.match_rating,
-        "average": round(sum(given) / len(given), 2) if len(given) >= SHARED_FROM else None, "raters": len(given),
-    }
+    return of_many(db, match.world_id, [match], user_id)[match.id]
+
+
+def of_many(db: Session, world_id: str, matches: Iterable[MatchDB], user_id: str) -> Dict[str, Dict[str, Any]]:
+    """:func:`of` for matches of one world, by match id, reading the ratings once."""
+    everybody = _all(db, world_id)
+    mine = everybody.get(user_id, {})
+    out: Dict[str, Dict[str, Any]] = {}
+    for match in matches:
+        given = [rows[match.id] for rows in everybody.values() if match.id in rows]
+        out[match.id] = {
+            "match_id": match.id, "yours": mine.get(match.id), "game": match.match_rating,
+            "average": round(sum(given) / len(given), 2) if len(given) >= SHARED_FROM else None, "raters": len(given),
+        }
+    return out
 
 
 def view(db: Session, world_id: str, user_id: str) -> Dict[str, Any]:

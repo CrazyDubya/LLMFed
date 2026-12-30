@@ -103,7 +103,13 @@ class _Blob:
         return self._out.getvalue()
 
 
-def _write_table(db: Session, model_cls, world_id: str, blob: _Blob) -> int:
+def _write_table(
+    db: Session,
+    model_cls,
+    world_id: str,
+    blob: _Blob,
+    collect: Optional[List[Dict[str, Any]]] = None,
+) -> int:
     """Write a world's rows of one table as a JSON list, a batch at a time. Returns how many there were."""
     columns = list(inspect(model_cls).columns)
     keys = [col.key for col in columns]
@@ -120,6 +126,8 @@ def _write_table(db: Session, model_cls, world_id: str, blob: _Blob) -> int:
                 if values[i] is not None:
                     row[keys[i]] = values[i].isoformat()
             rows.append(row)
+        if collect is not None:
+            collect.extend(rows)
         blob.write((", " if count else "") + json.dumps(rows, default=str)[1:-1])
         count += len(rows)
     blob.write("]")
@@ -147,6 +155,47 @@ def _world_scope(table, world_id: str):
     return column.in_(select(parent).where(_world_scope(parent.table, world_id)))
 
 
+# Fields persisted in SnapshotDB.wrestler_index for fast dream match lookups.
+WRESTLER_INDEX_FIELDS = (
+    "id",
+    "name",
+    "gender",
+    "is_active",
+    "finisher_name",
+    "alignment",
+    "popularity",
+    "weight_kg",
+    "height_cm",
+    "signature_moves",
+    "personality_traits",
+)
+
+
+def build_wrestler_index(tables: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Build a compact id-indexed wrestler & stats summary from serialized snapshot tables."""
+    from game_service.dream_match_service import STAT_KEYS
+
+    wrestlers: Dict[str, Dict[str, Any]] = {}
+    for row in tables.get("game_wrestlers", []):
+        if not isinstance(row, dict):
+            continue
+        wid = row.get("id")
+        if wid is None or wid in wrestlers:
+            continue
+        wrestlers[wid] = {field: row[field] for field in WRESTLER_INDEX_FIELDS if field in row}
+
+    stats: Dict[str, Dict[str, Any]] = {}
+    for row in tables.get("wrestler_stats", []):
+        if not isinstance(row, dict):
+            continue
+        wid = row.get("wrestler_id")
+        if wid is None or wid in stats:
+            continue
+        stats[wid] = {k: row.get(k) for k in STAT_KEYS}
+
+    return {"wrestlers": wrestlers, "stats": stats}
+
+
 def create_snapshot(
     db: Session,
     world_id: str,
@@ -170,12 +219,16 @@ def create_snapshot(
 
         db.flush()  # the rows are read straight from the database
         blob, table_counts = _Blob(), {}
+        index_tables: Dict[str, List[Dict[str, Any]]] = {"game_wrestlers": [], "wrestler_stats": []}
         blob.write(f'{{"world": {json.dumps(_serialize_row(world), default=str)}, "tables": {{')
         for model_cls in _model_classes_by_table().values():
             if model_cls is WorldDB:
                 continue
-            blob.write(f'{", " if table_counts else ""}"{model_cls.__tablename__}": ')
-            table_counts[model_cls.__tablename__] = _write_table(db, model_cls, world_id, blob)
+            table_name = model_cls.__tablename__
+            blob.write(f'{", " if table_counts else ""}"{table_name}": ')
+            table_counts[table_name] = _write_table(
+                db, model_cls, world_id, blob, collect=index_tables.get(table_name),
+            )
         blob.write("}}")
 
         # Metadata
@@ -193,6 +246,7 @@ def create_snapshot(
             "table_counts": table_counts,
         }
 
+    wrestler_index = build_wrestler_index(index_tables)
     compressed = blob.done()
 
     logger.info(
@@ -204,6 +258,7 @@ def create_snapshot(
 
     return {
         "metadata": meta,
+        "wrestler_index": wrestler_index,
         "data": compressed,
         "size_bytes": len(compressed),
         "uncompressed_bytes": blob.raw_bytes,
@@ -279,6 +334,7 @@ def save_snapshot(
         tick=meta.get("tick", 0),
         size_bytes=result["size_bytes"],
         table_counts=meta.get("table_counts", {}),
+        wrestler_index=result.get("wrestler_index"),
         data=result["data"],
         created_at=datetime.fromisoformat(meta["created_at"]),
     )
@@ -297,7 +353,7 @@ def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
         return []
     return (
         db.query(SnapshotDB)
-        .options(defer(SnapshotDB.data))
+        .options(defer(SnapshotDB.data), defer(SnapshotDB.wrestler_index))
         .filter(SnapshotDB.world_id.in_(ids))
         .order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc())
         .all()
@@ -310,7 +366,7 @@ def get_snapshot(db: Session, snapshot_id: str, include_data: bool = True):
 
     query = db.query(SnapshotDB)
     if not include_data:
-        query = query.options(defer(SnapshotDB.data))
+        query = query.options(defer(SnapshotDB.data), defer(SnapshotDB.wrestler_index))
     return query.filter(SnapshotDB.id == snapshot_id).first()
 
 
