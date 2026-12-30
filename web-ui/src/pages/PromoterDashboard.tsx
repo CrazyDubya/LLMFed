@@ -703,9 +703,11 @@ export default function PromoterDashboard() {
               <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
-                    <Link to={`/feuds/${sl.id}`} className="text-white font-medium hover:text-amber-300 hover:underline">
-                      {sl.name}
-                    </Link>
+                    <h3 className="text-white font-medium">
+                      <Link to={`/feuds/${sl.id}`} className="hover:text-amber-300 hover:underline">
+                        {sl.name}
+                      </Link>
+                    </h3>
                     <Link to={`/feuds/${sl.id}`} className="text-xs text-amber-400 hover:text-amber-300 hover:underline">
                       Feud Page
                     </Link>

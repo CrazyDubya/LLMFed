@@ -369,7 +369,7 @@ export async function createStoryline(
   const res = await request.post(`${API_BASE}/worlds/${encodeURIComponent(worldId)}/storylines`, {
     headers: authHeaders(token),
     data: {
-      storyline_type: 'rivalry',
+      storyline_type: 'feud',
       description: 'Seeded championship rivalry',
       ...data,
     },
