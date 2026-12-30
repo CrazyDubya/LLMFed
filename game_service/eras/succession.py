@@ -49,7 +49,7 @@ def raise_heirs(x: Any, h: House) -> None:
 
 def bound(h: House, kind: str, what: Any = None) -> bool:
     """Whether the last will forbids this."""
-    return any(t["kind"] == kind and (what is None or t["what"] == what) for t in h.bound)
+    return bool(h.bound) and any(t["kind"] == kind and (what is None or t["what"] == what) for t in h.bound)
 
 
 def lives_of(x: Any, h: House) -> List[Dict[str, Any]]:

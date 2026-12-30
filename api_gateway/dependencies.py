@@ -1,11 +1,12 @@
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Dict, Iterable, Iterator, Set
 
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
 from api_gateway.security import TokenData
 from models.core_models import PlayerDB
+from models.game_models import ContractDB, GameFederationDB
 from game_service.world_service import get_player_for_user, require_federation_owner
 
 
@@ -27,6 +28,87 @@ def require_world_write_access(
             get_player_for_user(db, user.user_id, world_id)
         except ValueError as e:
             raise HTTPException(status_code=403, detail=str(e))
+
+
+def require_federation_write_access(
+    db: Session,
+    user: TokenData,
+    world_id: str,
+    federation_id: str | None = None,
+    *,
+    allow_default: bool = False,
+) -> str | None:
+    """Require control of a non-null federation in world_id, preserving admin override.
+
+    When ``federation_id`` is omitted:
+    - Admins are allowed and receive ``None``.
+    - Non-admins with ``allow_default=True`` default to their promoter ``federation_id``.
+    - Non-admins without a promoter federation (or with ``allow_default=False``) get HTTP 403.
+    """
+    if federation_id:
+        if user.role == "admin":
+            fed = db.get(GameFederationDB, federation_id)
+            if fed is None:
+                raise HTTPException(status_code=404, detail="Federation not found")
+            if fed.world_id != world_id:
+                raise HTTPException(status_code=403, detail="Federation does not belong to this world")
+            return federation_id
+        require_world_write_access(db, user, world_id, federation_id)
+        return federation_id
+
+    if user.role == "admin":
+        return None
+
+    try:
+        player = get_player_for_user(db, user.user_id, world_id)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+    if allow_default and player.player_type == "promoter" and player.federation_id:
+        return player.federation_id
+
+    raise HTTPException(status_code=403, detail="Federation scope is required for this action")
+
+
+def require_wrestlers_in_federation(
+    db: Session,
+    user: TokenData,
+    world_id: str,
+    federation_id: str | None,
+    wrestler_ids: Iterable[str],
+    *,
+    allow_free_agents_for_admin: bool = True,
+) -> None:
+    """Verify every referenced wrestler in world_id has an active contract in federation_id."""
+    ids = {wid for wid in wrestler_ids if wid}
+    if not ids:
+        return
+    if user.role == "admin" and federation_id is None:
+        return
+
+    contracts = db.query(ContractDB).filter(
+        ContractDB.world_id == world_id,
+        ContractDB.wrestler_id.in_(ids),
+        ContractDB.status == "active",
+    ).all()
+    by_wrestler: dict[str, set[str]] = {}
+    for contract in contracts:
+        by_wrestler.setdefault(contract.wrestler_id, set()).add(contract.federation_id)
+
+    for wid in ids:
+        feds = by_wrestler.get(wid, set())
+        if not feds:
+            if user.role == "admin" and allow_free_agents_for_admin:
+                continue
+            raise HTTPException(
+                status_code=403,
+                detail="Wrestler is not actively contracted to this federation",
+            )
+        if federation_id is None or any(fed != federation_id for fed in feds):
+            raise HTTPException(
+                status_code=403,
+                detail="Wrestler belongs to another federation",
+            )
 
 
 def can_read_world(db: Session, user: TokenData, world_id: str | None) -> bool:
@@ -55,15 +137,27 @@ def can_read_federation(db: Session, user: TokenData, world_id: str | None, fede
         return True
     if world_id is None or federation_id is None:
         return False
-    owners = {user_id for (user_id,) in db.query(PlayerDB.user_id).filter(
+    return federation_id in readable_federations(db, user, world_id, [federation_id])
+
+
+def readable_federations(db: Session, user: TokenData, world_id: str, federation_ids: Iterable[str]) -> Set[str]:
+    """Which of a world's federations ``can_read_federation`` would allow, asked together."""
+    ids = set(federation_ids)
+    if user.role == "admin" or not ids:
+        return ids
+    owners: Dict[str, Set[str]] = {}
+    for federation_id, user_id in db.query(PlayerDB.federation_id, PlayerDB.user_id).filter(
         PlayerDB.world_id == world_id,
-        PlayerDB.federation_id == federation_id,
+        PlayerDB.federation_id.in_(ids),
         PlayerDB.player_type == "promoter",
         PlayerDB.is_active.is_(True),
-    )}
-    if owners:
-        return user.user_id in owners
-    return can_read_world(db, user, world_id)
+    ):
+        owners.setdefault(federation_id, set()).add(user_id)
+    readable = {federation_id for federation_id, users in owners.items() if user.user_id in users}
+    unowned = ids - owners.keys()
+    if unowned and can_read_world(db, user, world_id):
+        readable |= unowned
+    return readable
 
 
 def require_federation_read_access(

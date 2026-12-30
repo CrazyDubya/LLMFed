@@ -16,6 +16,8 @@ from typing import Callable, List
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
     ContractDB, ShowDB, TalentOfferDB,
@@ -80,18 +82,15 @@ def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
         shows_by_fed.setdefault(show.federation_id, show)
 
     roster_ids = {fed.id: set() for fed in feds}
-    for contract in db.query(ContractDB).filter(
+    for federation_id, wrestler_id in db.query(ContractDB.federation_id, ContractDB.wrestler_id).filter(
         ContractDB.federation_id.in_(fed_ids),
         ContractDB.status == "active",
-    ).all():
-        roster_ids[contract.federation_id].add(contract.wrestler_id)
-    wrestler_ids = {wid for roster in roster_ids.values() for wid in roster}
-    wrestlers_by_id = {w.id: w for w in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(wrestler_ids),
-    ).all()}
+    ):
+        roster_ids[federation_id].add(wrestler_id)
+    wrestlers_by_id = lookups.by_ids(db, GameWrestlerDB, (wid for roster in roster_ids.values() for wid in roster))
 
     for fed in feds:
-        momentum = fed.momentum or 50
+        momentum = unless_none(fed.momentum, 50)
 
         # Recent show quality (check last show)
         last_show = shows_by_fed.get(fed.id)
@@ -143,13 +142,13 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
     if not feds:
         return
 
-    total_momentum = sum(f.momentum or 50 for f in feds)
+    total_momentum = sum(unless_none(f.momentum, 50) for f in feds)
     if total_momentum == 0:
         return
 
     for fed in feds:
         # Market share proportional to momentum
-        target_share = ((fed.momentum or 50) / total_momentum) * 100
+        target_share = (unless_none(fed.momentum, 50) / total_momentum) * 100
         current = fed.market_share or 0
         # Gradual shift toward target (10% per week)
         fed.market_share = round(current + (target_share - current) * 0.1, 1)
@@ -161,7 +160,7 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
             strengths = dict(fed.regional_strength or {})
             current_regional = strengths.get(region, 50)
             strengths[region] = round(
-                max(0, min(100, current_regional + ((fed.momentum or 50) - current_regional) * 0.1)), 1,
+                max(0, min(100, current_regional + (unless_none(fed.momentum, 50) - current_regional) * 0.1)), 1,
             )
             fed.regional_strength = strengths
 
@@ -446,7 +445,7 @@ def _sign_offered_talent(
     events.append(f"{wrestler.name} signs with {fed_name}!")
     _get_news_service().generate_signing_news(db, world.id, wrestler.name, fed_name, game_date)
     if fed:
-        fed.momentum = min(100, (fed.momentum or 50) + 3)
+        fed.momentum = min(100, unless_none(fed.momentum, 50) + 3)
 
 
 def _vacate_on_departure(db: Session, wrestler: GameWrestlerDB, seller: GameFederationDB,
@@ -488,9 +487,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "expired"
             continue
 
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == offer.wrestler_id
-        ).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, offer.wrestler_id)
         if not wrestler or not wrestler.is_npc:
             continue
 
@@ -508,9 +505,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             accept_chance -= 0.1  # Popular wrestlers are pickier
 
         if random.random() < accept_chance:
-            fed = db.query(GameFederationDB).filter(
-                GameFederationDB.id == offer.federation_id
-            ).first()
+            fed = lookups.by_id(db, GameFederationDB, offer.federation_id)
             # Accept: buy out and end the old contract, create a new one
             seller = db.get(GameFederationDB, current.federation_id) if current else None
             if current:

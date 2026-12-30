@@ -122,11 +122,13 @@ async def http_exception_handler(
         f"HTTP {exc.status_code} on {request.url.path}: {exc.detail}"
     )
 
-    return create_error_response(
+    response = create_error_response(
         message=str(exc.detail),
         status_code=exc.status_code,
         error_code=f"HTTP_{exc.status_code}"
     )
+    response.headers.update(exc.headers or {})
+    return response
 
 
 async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:

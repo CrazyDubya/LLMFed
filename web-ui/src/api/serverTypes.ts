@@ -526,6 +526,33 @@ export interface ForSale {
   for_sale: boolean;
 }
 
+export interface FreeAgentResponse {
+  id: string;
+  world_id: string;
+  name: string;
+  real_name: string | null;
+  is_npc: boolean;
+  gimmick: string | null;
+  alignment: string;
+  popularity: number;
+  condition: number;
+  morale: number;
+  age: number;
+  experience_years: number;
+  weight_class: string;
+  gender?: string | null;
+  finisher_name: string | null;
+  finisher_type: string | null;
+  catchphrase: string | null;
+  is_active: boolean;
+  is_injured: boolean;
+  injury_return_date?: string | null;
+  injury?: Record<string, unknown> | null;
+  portrait?: Record<string, unknown> | null;
+  created_at: string;
+  asking_price: number;
+}
+
 export interface Further {
   years?: number | null;
   stop_on?: string[] | null;
@@ -1014,6 +1041,16 @@ export interface Pair {
   b: string;
 }
 
+export interface PasswordChange {
+  current_password: string;
+  new_password: string;
+}
+
+export interface PasswordReset {
+  code: string;
+  new_password: string;
+}
+
 export interface PersonaChoice {
   style: 'shark' | 'old_school' | 'showman' | 'upstart';
   name?: string | null;
@@ -1336,6 +1373,22 @@ export interface ShowCardResponse {
   brand_wrestler_ids?: string[] | null;
   joint?: JointShowInfo | null;
   hype?: HypePackage[];
+}
+
+export interface ShowMatchResult {
+  id: string;
+  match_type: string;
+  stipulation: string | null;
+  is_title_match: boolean;
+  winner_id: string | null;
+  finish_type: string | null;
+  finish_description: string | null;
+  match_rating: number | null;
+  crowd_heat: number;
+  duration_minutes: number | null;
+  is_completed: boolean;
+  participants?: MatchParticipantSummary[];
+  my_stars?: Record<string, unknown> | null;
 }
 
 export interface ShowPresetResponse {
