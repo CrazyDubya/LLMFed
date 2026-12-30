@@ -5,6 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 // The backend gets a fresh SQLite database on every run.
 const python = process.env.E2E_PYTHON ?? 'python'
 const dbPath = process.env.E2E_DB_PATH ?? '/tmp/llmfed-e2e.db'
+const chromiumExecutablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
 
 export default defineConfig({
   testDir: './e2e',
@@ -21,7 +22,15 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(chromiumExecutablePath ? { launchOptions: { executablePath: chromiumExecutablePath } } : {}),
+      },
+    },
+  ],
   webServer: [
     {
       command: `rm -f ${dbPath} && ${python} -m alembic upgrade head && ${python} -m uvicorn api_gateway.main:app --host 127.0.0.1 --port 8091`,
@@ -30,6 +39,9 @@ export default defineConfig({
       env: {
         DATABASE_URL: `sqlite+aiosqlite:///${dbPath}`,
         LLMFED_LLM_PROVIDER: 'fake',
+        AUTH_REGISTER_RATE_LIMIT: '100/minute',
+        AUTH_LOGIN_RATE_LIMIT: '100/minute',
+        AUTH_REFRESH_RATE_LIMIT: '100/minute',
       },
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

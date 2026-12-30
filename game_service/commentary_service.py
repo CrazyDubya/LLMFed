@@ -33,6 +33,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy.orm import aliased
+
 from game_service import divisions
 from models.ids import stable_key
 from models.game_models import (
@@ -166,11 +168,12 @@ def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
 
 
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
-    a_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == a)}
-    b_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == b)}
-    shared = a_ids & b_ids
+    involved: Dict[str, set] = {a: set(), b: set()}
+    for storyline_id, wrestler_id in db.query(
+        StorylineParticipantDB.storyline_id, StorylineParticipantDB.wrestler_id,
+    ).filter(StorylineParticipantDB.wrestler_id.in_(involved)):
+        involved[wrestler_id].add(storyline_id)
+    shared = involved[a] & involved[b]
     if not shared:
         return None
     return db.query(StorylineDB).filter(
@@ -181,13 +184,10 @@ def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineD
 
 
 def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
-    a_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == a, MatchParticipantDB.role == "competitor")
-    b_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == b, MatchParticipantDB.role == "competitor")
-    query = db.query(MatchDB).filter(
-        MatchDB.id.in_(a_matches.scalar_subquery()),
-        MatchDB.id.in_(b_matches.scalar_subquery()),
+    one, two = aliased(MatchParticipantDB), aliased(MatchParticipantDB)
+    query = db.query(MatchDB).join(one, one.match_id == MatchDB.id).join(two, two.match_id == MatchDB.id).filter(
+        one.wrestler_id == a, one.role == "competitor",
+        two.wrestler_id == b, two.role == "competitor",
         MatchDB.id != match.id,
         MatchDB.world_id == match.world_id,
         MatchDB.is_completed.is_(True),

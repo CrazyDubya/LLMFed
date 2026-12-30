@@ -140,11 +140,13 @@ def after_pick(db: Session, world: WorldDB, match: MatchDB, show: ShowDB, row: P
             wrestler_ids=[them.id], link=notification_service.WRESTLER, key=f"call-together:{match.id}")
 
 
-def open_sealed(db: Session, match: MatchDB) -> None:
-    """The bell is about to ring: picks nobody answered are played alone."""
-    rows = [r for r in play.for_match(db, match) if any(b.get("sealed") for b in r.beats)]
+def open_sealed(db: Session, match: MatchDB, calls: list[PlayedMatchDB]) -> None:
+    """The bell is about to ring: picks nobody answered are played alone. ``calls`` is ``play.for_match``."""
+    rows = [r for r in calls if any(b.get("sealed") for b in r.beats)]
+    if not rows:
+        return
     world, show = db.get(WorldDB, match.world_id), play.show_of(db, match)
-    if not rows or world is None or show is None:
+    if world is None or show is None:
         return
     for row in rows:
         me, opp = db.get(GameWrestlerDB, row.wrestler_id), play.opponent(db, match, row.wrestler_id)
