@@ -1,0 +1,1 @@
+- **Tag champions from before co-champions keep working.** A migration fills in the champion's tag partner, a title win alongside a partner counts as a defense, a granted request no longer puts a belt on the line without its champion, and unifying or vacating a title clears the second holder too.

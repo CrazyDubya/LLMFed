@@ -176,6 +176,7 @@ def _settle_home(db: Session, world: WorldDB, note: Dict[str, Any], today: str) 
         for reign in db.query(ChampionshipHistoryDB).filter_by(championship_id=title.id, reign_end=None):
             reign.reign_end, reign.how_lost, reign.defenses = today, "vacated", title.defenses or 0
         title.current_holder_id, title.current_reign_start, title.defenses = None, None, 0
+        title.current_holder2_id = title.current_holder_team_id = None
     if title.federation_id not in members:
         title.federation_id = members[0]
     db.flush()

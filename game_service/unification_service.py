@@ -85,6 +85,8 @@ def settle(db: Session, match: MatchDB, game_date: str) -> Optional[Dict]:
         reign.how_lost = "unified"
     keep.prestige = min(100, max(unless_none(keep.prestige, 50), unless_none(other.prestige, 50)) + UNIFY_PRESTIGE_BONUS)
     other.current_holder_id = None
+    other.current_holder2_id = None
+    other.current_holder_team_id = None
     other.current_reign_start = None
     other.is_active = False
     other.unified_into_id = keep.id
