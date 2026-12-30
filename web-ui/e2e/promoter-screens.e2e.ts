@@ -45,7 +45,7 @@ test('promoter dashboard loads /play, /tournaments, and all promoter screens wit
 
   // Verify seeded title and storyline appear on their respective screens.
   await page.goto('/promoter/titles')
-  await expect(page.getByRole('heading', { level: 3, name: seeded.championship!.name, exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: seeded.championship!.name, exact: true })).toBeVisible()
 
   await page.goto('/promoter/storylines')
   await expect(page.getByRole('heading', { level: 3, name: seeded.storyline!.name, exact: true })).toBeVisible()

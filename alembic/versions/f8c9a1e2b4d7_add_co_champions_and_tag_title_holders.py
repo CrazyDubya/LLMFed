@@ -1,7 +1,7 @@
 """Add co-champion and tag team holder columns to championships and championship_history.
 
 Revision ID: f8c9a1e2b4d7
-Revises: f9a4c7e2b1d8
+Revises: f8c4a1d2e9b3
 """
 
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "f8c9a1e2b4d7"
-down_revision = "f9a4c7e2b1d8"
+down_revision = "f8c4a1d2e9b3"
 branch_labels = None
 depends_on = None
 
