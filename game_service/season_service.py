@@ -540,11 +540,16 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
     return out
 
 
-def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str]) -> Dict:
-    mine = None
-    if user_id:
-        v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
-        mine = v.nominee_id if v else None
+def _votes(db: Session, awards: List[SeasonAwardDB], user_id: Optional[str]) -> Dict[str, str]:
+    """award id -> who this user voted for."""
+    if not user_id or not awards:
+        return {}
+    return dict(db.query(SeasonAwardVoteDB.award_id, SeasonAwardVoteDB.nominee_id).filter(
+        SeasonAwardVoteDB.award_id.in_([a.id for a in awards]), SeasonAwardVoteDB.user_id == user_id).all())
+
+
+def _award_view(award: SeasonAwardDB, votes: Dict[str, str]) -> Dict:
+    mine = votes.get(award.id)
     shown_tally = award.tally if award.status == "awarded" else None
     return {
         "award_id": award.id, "category": award.category,
@@ -625,10 +630,11 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     hof_names = _names(db, [h.wrestler_id for h in hof])
     years = sorted({a.year for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all()},
                    reverse=True)
+    votes = _votes(db, awards, user_id)
     return {
         "year": year, "current_year": current, "today": today,
         "calendar": _calendar(db, world, year, federation_id),
-        "awards": [_award_view(db, world, a, user_id) for a in awards],
+        "awards": [_award_view(a, votes) for a in awards],
         "challenges": challenges,
         "trophies": trophies,
         "hall_of_fame": [{"name": hof_names.get(h.wrestler_id, "Unknown"), "date": h.inducted_date,

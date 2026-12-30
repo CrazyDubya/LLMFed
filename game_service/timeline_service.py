@@ -422,8 +422,8 @@ def related_timelines(db: Session, user_id: str, world_id: str) -> List[Dict[str
     if world is None:
         raise LookupError("World not found")
     origin = origin_of(world)
-    rows = (db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id)
-            .filter(PlayerDB.user_id == user_id, WorldDB.id != world_id).distinct().all())
+    mine = db.query(PlayerDB.world_id).filter(PlayerDB.user_id == user_id)
+    rows = db.query(WorldDB).filter(WorldDB.id.in_(mine), WorldDB.id != world_id).all()
     out = []
     for other in rows:
         lineage = lineage_of(other) or {}

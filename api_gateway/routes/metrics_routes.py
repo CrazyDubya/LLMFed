@@ -2,8 +2,8 @@
 Observability routes — metrics, LLM health, and match config.
 
 Endpoints:
-    GET /metrics           — system-wide metrics snapshot
-    GET /health/llm        — LLM provider health probe
+    GET /metrics           — system-wide metrics snapshot (admins)
+    GET /health/llm        — LLM provider health probe (admins)
     GET /match-profiles     — list available match simulation profiles
 """
 
@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends
 from api_gateway.dependencies import get_llm_dependency
+from api_gateway.security import require_role
 from llm_abstraction.provider import LLMAbstraction
 
 logger = logging.getLogger(__name__)
@@ -23,7 +24,7 @@ router = APIRouter(tags=["monitoring"])
 # GET /metrics
 # -------------------------------------------------------------------------
 
-@router.get("/metrics", summary="System metrics snapshot")
+@router.get("/metrics", summary="System metrics snapshot", dependencies=[Depends(require_role("admin"))])
 async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
     """Return a snapshot of runtime metrics for monitoring/alerting."""
     metrics: Dict[str, Any] = {"timestamp": time.time()}
@@ -42,14 +43,16 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
             "failures": cb._failures,
             "threshold": cb.threshold,
         }
-    except Exception as e:
-        metrics["llm_budget"] = {"error": str(e)}
+    except Exception:
+        logger.exception("Failed to collect LLM metrics")
+        metrics["llm_budget"] = {"error": "unavailable"}
 
     # WebSocket connections
     try:
         from api_gateway.websocket_hub import manager
         metrics["websocket"] = manager.stats()
     except Exception:
+        logger.exception("Failed to collect WebSocket metrics")
         metrics["websocket"] = {"error": "unavailable"}
 
     # LLM cache stats (if async wrapper is in use)
@@ -68,11 +71,11 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
 # GET /health/llm
 # -------------------------------------------------------------------------
 
-@router.get("/health/llm", summary="LLM provider health probe")
-async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+@router.get("/health/llm", summary="LLM provider health probe", dependencies=[Depends(require_role("admin"))])
+def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
     """Probe the active LLM provider and return status + latency.
 
-    Useful for load-balancer health checks and operator dashboards.
+    For the server's admins. A load balancer's check is the open ``GET /health``.
     """
     result: Dict[str, Any] = {"status": "unknown", "provider": None}
     try:
@@ -94,9 +97,10 @@ async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[
         else:
             result["status"] = "misconfigured"
             result["detail"] = "Provider config validation failed"
-    except Exception as e:
+    except Exception:
+        logger.exception("LLM provider health probe failed")
         result["status"] = "unavailable"
-        result["detail"] = str(e)
+        result["detail"] = "LLM provider unavailable"
 
     return result
 
