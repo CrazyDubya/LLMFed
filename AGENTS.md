@@ -92,3 +92,9 @@ python -m pytest tests/ -v
 
 - Commits: focused; describe feature and scope (e.g. `🚀 UI: council presets + streaming fixes`).
 - PRs: summary, screenshots for UI changes, reproduction steps. Note backend or dependency changes (e.g. `pip install -e .`, `uv sync`). For notable changes, add a change note under `changes/` (see `changes/README.md`) instead of editing DEVLOG.md.
+
+## Merging (applies to every agent)
+- Never merge a pull request until every hosted check on its current head commit has finished and passed. Queued or running is not passed. A local test run does not replace them.
+- Read the automated review first. Fix each finding, or get the owner's explicit OK to ignore it.
+- Combining many PRs into one integration branch does not skip this: the integration PR itself has to be green before it merges.
+- If checks are red, stuck or queued, stop and tell the owner. Do not merge and fix afterwards.
