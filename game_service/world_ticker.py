@@ -119,6 +119,7 @@ MORALE_STREAK = 3
 MORALE_UNBOOKED_DAYS = 14
 MORALE_EVEN = 50        # a quiet week brings an unhappy wrestler back toward here
 MORALE_RECOVERY = 2
+MORALE_FLOOR = 10       # losing, the bench and low pay sour someone this far, no further
 RELEASE_REQUEST_CHANCE = 0.3
 
 
@@ -157,6 +158,8 @@ def weekly_morale_change(morale: int, streak: int, days_unbooked: int, underpaid
         change = min(MORALE_RECOVERY, MORALE_EVEN - morale)
     if streak >= MORALE_STREAK:
         change += MORALE_WINNING
+    if change < 0:
+        change = max(change, min(0, MORALE_FLOOR - morale))
     return change
 
 

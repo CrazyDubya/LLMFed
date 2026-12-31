@@ -38,6 +38,9 @@ def test_a_week_of_days_moves_morale_once(small, ticker):
     (20, -3, 0, False, -5),     # a losing run stops the healing
     (60, -3, 20, True, -10),
     (60, 3, 20, False, 0),
+    (15, -3, 20, True, -5),     # stops at the floor
+    (10, -3, 20, False, 0),
+    (4, -3, 20, False, 0),      # something else put them lower: no change either way
 ])
 def test_what_one_week_does(morale, streak, unbooked, underpaid, expected):
     assert weekly_morale_change(morale, streak, unbooked, underpaid) == expected
