@@ -1,0 +1,1 @@
+- **Agent actions are saved on a migrations-only database.** A migration adds the missing `agent_action_log` table; databases that already have it are left as they are.

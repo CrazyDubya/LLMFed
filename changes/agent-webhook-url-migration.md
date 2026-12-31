@@ -1,0 +1,1 @@
+- **Agents and federations work on a migrations-only database.** A migration adds the missing `webhook_url` columns; databases that already have them are left as they are.
