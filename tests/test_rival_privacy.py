@@ -116,7 +116,7 @@ def test_promos_are_for_your_own_wrestlers_once_a_day(world, rival):  # noqa: F8
 # ---------------------------------------------------------------------------
 
 MARK = "zq-secret"
-AMOUNTS = {"budget": 123454321.0, "an ask": 7531.25, "a sealed bid": 8642.75, "a pact's price": 97531, "a deal's cash": 86413,
+AMOUNTS = {"budget": 123454321.0, "an ask": 7531.25, "a sealed bid": 8642.75, "a pact's price": 975318642, "a deal's cash": 864297531,
            "the cash to keep": 753159.0}
 
 
