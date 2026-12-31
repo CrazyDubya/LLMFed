@@ -110,6 +110,21 @@ def test_a_hopeless_ai_promotion_gets_new_owners_and_a_players_does_not(db):
     assert mine.budget == -900_000.0
 
 
+def test_a_broke_promotion_with_nobody_left_gets_new_owners(db):
+    world, feds = _world(db)
+    empty, staffed = feds[0], feds[1]
+    for contract in _roster(db, empty):
+        contract.status = "expired"
+    empty.budget = staffed.budget = -1_000.0
+    db.commit()
+    assert len(_roster(db, staffed)) >= rosters.SKELETON
+
+    rosters.weekly(db, world, world.current_game_date, _quiet)
+
+    assert empty.budget == rosters.FRESH_START
+    assert staffed.budget == -1_000.0
+
+
 def test_bigger_shows_cost_more_of_their_gate(db, monkeypatch):
     world, feds = _world(db)
     world.current_game_date = "2026-01-18"
