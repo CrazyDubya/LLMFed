@@ -10,6 +10,8 @@ biggest names in a world that has player promoters, for them to go after.
 
 An AI promotion more than :data:`HOPELESS` in debt is bought: the debt is
 cleared and it starts again small, instead of sitting there broke for good.
+So is one in any debt with fewer than :data:`SKELETON` wrestlers left: it can't
+afford to sign anyone, so it would never get back on its feet.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, Pla
 HOPELESS = -300_000.0
 FRESH_START, FRESH_PRESTIGE = 200_000.0, 25
 SMALLEST = 8
+SKELETON = SMALLEST // 2
 BIGGEST = 22
 LEAVE_FREE = 6
 STARS_FOR_PLAYERS = 3
@@ -44,14 +47,15 @@ def weekly(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> 
     """One signing each for the AI promotions that are short, the shortest first."""
     feds = db.query(GameFederationDB).filter(
         GameFederationDB.world_id == world.id, GameFederationDB.is_npc.is_(True), GameFederationDB.is_active.is_(True)).all()
+    active = db.query(ContractDB).filter(ContractDB.world_id == world.id, ContractDB.status == "active").all()
+    rosters = {f.id: [c for c in active if c.federation_id == f.id] for f in feds}
     lines = []
     for fed in feds:
-        if (fed.budget or 0) < HOPELESS:
+        budget = fed.budget or 0
+        if budget < HOPELESS or (budget < 0 and len(rosters[fed.id]) < SKELETON):
             fed.budget, fed.prestige = FRESH_START, max(FRESH_PRESTIGE, fed.prestige or 0)
             lines.append(f"{fed.name} has new owners, who paid off its debts.")
             log_event("business", lines[-1], [fed.id], importance=7)
-    active = db.query(ContractDB).filter(ContractDB.world_id == world.id, ContractDB.status == "active").all()
-    rosters = {f.id: [c for c in active if c.federation_id == f.id] for f in feds}
     short = sorted((f for f in feds if len(rosters[f.id]) < target(f)), key=lambda f: (len(rosters[f.id]) - target(f), f.id))
     if not short:
         return lines
